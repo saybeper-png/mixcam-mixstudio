@@ -1013,6 +1013,7 @@ export function App() {
                 pgmSlot={pgmSlot}
                 afv2={afv2}
                 ducking={ducking}
+                whepStreams={whepStreams}
                 onGainChange={(id, gain) => setMixer((prev) => prev.map((c) => (c.id === id ? { ...c, gain } : c)))}
                 onToggleMute={(id) => setMixer((prev) => prev.map((c) => (c.id === id ? { ...c, mute: !c.mute } : c)))}
                 onDelayChange={(id, delayMs) => setMixer((prev) => prev.map((c) => (c.id === id ? { ...c, delayMs } : c)))}

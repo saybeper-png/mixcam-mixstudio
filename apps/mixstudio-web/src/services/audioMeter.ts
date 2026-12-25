@@ -7,10 +7,12 @@ export class StreamAudioMeter {
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
   private monitorGain: GainNode | null = null;
   private bins: Uint8Array<ArrayBuffer> | null = null;
   private currentStream: MediaStream | null = null;
   private pflEnabled = false;
+  private limiterEnabled = true;
 
   attach(stream: MediaStream | null): void {
     if (stream === this.currentStream) return;
@@ -23,22 +25,39 @@ export class StreamAudioMeter {
       if (!AudioCtx) return;
       const ctx = new AudioCtx();
       const source = ctx.createMediaStreamSource(stream);
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = this.limiterEnabled ? -3.0 : 0.0;
+      compressor.knee.value = 6.0;
+      compressor.ratio.value = this.limiterEnabled ? 12.0 : 1.0;
+      compressor.attack.value = 0.003;
+      compressor.release.value = 0.1;
+
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       const monitorGain = ctx.createGain();
       monitorGain.gain.value = this.pflEnabled ? 1.0 : 0.0;
 
-      source.connect(analyser);
-      source.connect(monitorGain);
+      source.connect(compressor);
+      compressor.connect(analyser);
+      compressor.connect(monitorGain);
       monitorGain.connect(ctx.destination);
 
       this.ctx = ctx;
       this.source = source;
+      this.compressor = compressor;
       this.analyser = analyser;
       this.monitorGain = monitorGain;
       this.bins = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
     } catch {
       this.detach();
+    }
+  }
+
+  setLimiter(enabled: boolean): void {
+    this.limiterEnabled = enabled;
+    if (this.compressor) {
+      this.compressor.threshold.value = enabled ? -3.0 : 0.0;
+      this.compressor.ratio.value = enabled ? 12.0 : 1.0;
     }
   }
 
@@ -67,6 +86,7 @@ export class StreamAudioMeter {
   detach(): void {
     try {
       this.source?.disconnect();
+      this.compressor?.disconnect();
       this.analyser?.disconnect();
       this.monitorGain?.disconnect();
       this.ctx?.close().catch(() => {});
@@ -75,6 +95,7 @@ export class StreamAudioMeter {
     }
     this.ctx = null;
     this.source = null;
+    this.compressor = null;
     this.analyser = null;
     this.monitorGain = null;
     this.bins = null;

@@ -114,6 +114,13 @@ export function OperatorView(props: OperatorViewProps) {
       return "Прямой эфир · MixStudio v1.5";
     }
   });
+  const [customLogoDataUrl, setCustomLogoDataUrl] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem("mixcam_custom_logo");
+    } catch {
+      return null;
+    }
+  });
   const metersRef = useRef<Record<number, StreamAudioMeter>>({});
   const uvcAdaptersRef = useRef<Partial<Record<5 | 6, UvcCameraSourceAdapter>>>({});
   const pgmReplayVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -601,7 +608,19 @@ export function OperatorView(props: OperatorViewProps) {
                 </div>
               )}
 
-              {isLayerOn("logo") && <div className="op-logo-badge">{SPONSOR_LOGOS[logoIdx]}</div>}
+              {isLayerOn("logo") && (
+                <div className="op-logo-badge">
+                  {customLogoDataUrl ? (
+                    <img
+                      src={customLogoDataUrl}
+                      alt="Логотип"
+                      style={{ maxHeight: 26, maxWidth: 110, objectFit: "contain", display: "block" }}
+                    />
+                  ) : (
+                    SPONSOR_LOGOS[logoIdx]
+                  )}
+                </div>
+              )}
 
               {isLayerOn("lower_third") && (
                 <div className="op-lower-third">
@@ -721,6 +740,37 @@ export function OperatorView(props: OperatorViewProps) {
               title="Вывести комментарий зрителя в эфир (Social Overlay)"
             >
               💬 Чат
+            </button>
+            <button
+              className="btn-sm"
+              style={{ padding: "2px 8px", minHeight: 24, fontSize: 10, borderColor: "#22c55e", color: "#86efac" }}
+              onClick={async () => {
+                let serverOk = false;
+                try {
+                  const r = await fetch(`${props.apiBase}/health`);
+                  serverOk = r.ok;
+                } catch {
+                  serverOk = false;
+                }
+                const liveCams = props.cams.filter((c) => c.real && !c.offline).length;
+                const hotCams = props.cams.filter((c) => !c.offline && c.temp >= 45).map((c) => `К${c.id}`);
+                const lowFps = props.cams.filter((c) => !c.offline && c.fps < 50).map((c) => `К${c.id}`);
+                const issues: string[] = [];
+                if (!serverOk) issues.push("Control Plane /health недоступен");
+                if (liveCams === 0) issues.push("нет живых камер (демо-режим)");
+                if (hotCams.length > 0) issues.push(`нагрев ${hotCams.join(",")}`);
+                if (lowFps.length > 0) issues.push(`FPS<50: ${lowFps.join(",")}`);
+                if (!props.recording) issues.push("REC выкл");
+                props.onShowToast(
+                  issues.length === 0 ? "PRE-FLIGHT: ГОТОВ К ЭФИРУ" : "PRE-FLIGHT: ПРОВЕРЬТЕ",
+                  issues.length === 0
+                    ? `Сервер OK · Живых камер: ${liveCams} · REC ВКЛ`
+                    : issues.join(" · ")
+                );
+              }}
+              title="Автоматическая проверка готовности к эфиру (сервер, камеры, температура, FPS, запись)"
+            >
+              ✓ Чек
             </button>
             <button
               className="btn-sm"
@@ -886,7 +936,7 @@ export function OperatorView(props: OperatorViewProps) {
               placeholder="Подзаголовок"
               style={{ flex: 1, minWidth: 140, fontSize: 11, padding: "3px 6px", background: "#020617", color: "#fff", border: "1px solid #334155", borderRadius: 5 }}
             />
-            <div style={{ display: "flex", gap: 4 }}>
+            <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
               {TEAM_PRESETS.map(([h, a]) => (
                 <button
                   key={`${h}-${a}`}
@@ -900,6 +950,52 @@ export function OperatorView(props: OperatorViewProps) {
                   {h}/{a}
                 </button>
               ))}
+              <label
+                className="btn-sm"
+                style={{ fontSize: 9.5, padding: "2px 6px", cursor: "pointer", background: "#0f172a", borderColor: "#38bdf8", color: "#bae6fd" }}
+                title="Загрузить свой PNG/SVG/WebP логотип канала или спонсора"
+              >
+                🖼 PNG-лого
+                <input
+                  type="file"
+                  accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === "string") {
+                        setCustomLogoDataUrl(reader.result);
+                        try {
+                          window.localStorage.setItem("mixcam_custom_logo", reader.result);
+                        } catch {
+                          // ignore quota errors
+                        }
+                        props.onShowToast("ЛОГОТИП ЗАГРУЖЕН", file.name);
+                      }
+                    };
+                    reader.readAsDataURL(file);
+                  }}
+                />
+              </label>
+              {customLogoDataUrl && (
+                <button
+                  className="btn-sm"
+                  style={{ fontSize: 9.5, padding: "2px 6px", borderColor: "#ef4444", color: "#fca5a5" }}
+                  onClick={() => {
+                    setCustomLogoDataUrl(null);
+                    try {
+                      window.localStorage.removeItem("mixcam_custom_logo");
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  title="Сбросить свой логотип на стандартный"
+                >
+                  ✕ Лого
+                </button>
+              )}
             </div>
           </div>
         )}

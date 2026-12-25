@@ -26,6 +26,37 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
     private var manualDisconnect = false
     private var reconnectDelaySec: TimeInterval = 1.5
 
+    private enum PrefKeys {
+        static let host = "mixcam_ws_host"
+        static let port = "mixcam_ws_port"
+        static let token = "mixcam_ws_token"
+        static let slot = "mixcam_ws_slot"
+        static let useTls = "mixcam_ws_tls"
+    }
+
+    override init() {
+        super.init()
+        let ud = UserDefaults.standard
+        if let h = ud.string(forKey: PrefKeys.host), !h.isEmpty { serverHost = h }
+        let p = ud.integer(forKey: PrefKeys.port)
+        if p > 0 { port = p }
+        if let t = ud.string(forKey: PrefKeys.token) { token = t }
+        let s = ud.integer(forKey: PrefKeys.slot)
+        if (1...9).contains(s) { slot = s }
+        if ud.object(forKey: PrefKeys.useTls) != nil {
+            useTls = ud.bool(forKey: PrefKeys.useTls)
+        }
+    }
+
+    func saveSettings() {
+        let ud = UserDefaults.standard
+        ud.set(serverHost.trimmingCharacters(in: .whitespacesAndNewlines), forKey: PrefKeys.host)
+        ud.set(port, forKey: PrefKeys.port)
+        ud.set(token.trimmingCharacters(in: .whitespacesAndNewlines), forKey: PrefKeys.token)
+        ud.set(slot, forKey: PrefKeys.slot)
+        ud.set(useTls, forKey: PrefKeys.useTls)
+    }
+
     deinit {
         telemetryTimer?.invalidate()
         reconnectWorkItem?.cancel()
@@ -33,6 +64,7 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
     }
 
     func connect() {
+        saveSettings()
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty else {
             Task { @MainActor in self.lastStatus = "Укажите токен или отсканируйте QR" }

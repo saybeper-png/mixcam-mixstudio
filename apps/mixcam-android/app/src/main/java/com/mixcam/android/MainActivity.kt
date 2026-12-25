@@ -98,6 +98,25 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        val prefs = getSharedPreferences("mixcam_prefs", Context.MODE_PRIVATE)
+        hostInput = prefs.getString("host", hostInput) ?: hostInput
+        portInput = prefs.getString("port", portInput) ?: portInput
+        slotInput = prefs.getString("slot", slotInput) ?: slotInput
+        tokenInput = prefs.getString("token", tokenInput) ?: tokenInput
+        useTls = prefs.getBoolean("use_tls", useTls)
+        useHevcTier1 = prefs.getBoolean("use_hevc", useHevcTier1)
+
+        fun savePrefs() {
+            prefs.edit()
+                .putString("host", hostInput.trim())
+                .putString("port", portInput.trim())
+                .putString("slot", slotInput.trim())
+                .putString("token", tokenInput.trim())
+                .putBoolean("use_tls", useTls)
+                .putBoolean("use_hevc", useHevcTier1)
+                .apply()
+        }
+
         wsClient = ControlWsClient().apply {
             telemetryProvider = { captureService?.readTelemetry() }
             onConnectionChanged = { ok, msg ->
@@ -149,7 +168,17 @@ class MainActivity : ComponentActivity() {
                 uri.getQueryParameter("port")?.takeIf { it.isNotBlank() }?.let { portInput = it }
                 uri.getQueryParameter("slot")?.takeIf { it.isNotBlank() }?.let { slotInput = it }
                 uri.getQueryParameter("token")?.takeIf { it.isNotBlank() }?.let { tokenInput = it }
+                savePrefs()
             }
+        }
+
+        if (tokenInput.isNotBlank()) {
+            wsClient.host = hostInput.trim()
+            wsClient.port = portInput.toIntOrNull() ?: 8443
+            wsClient.slot = (slotInput.toIntOrNull() ?: 3).coerceIn(1, 9)
+            wsClient.token = tokenInput.trim()
+            wsClient.useTls = useTls
+            wsClient.connect()
         }
 
         setContent {
@@ -170,12 +199,12 @@ class MainActivity : ComponentActivity() {
                     slot = slotInput,
                     token = tokenInput,
                     useTls = useTls,
-                    onHostChange = { hostInput = it },
-                    onPortChange = { portInput = it },
-                    onSlotChange = { slotInput = it },
-                    onTokenChange = { tokenInput = it },
-                    onTlsChange = { useTls = it },
-                    onHevcChange = { useHevcTier1 = it },
+                    onHostChange = { hostInput = it; savePrefs() },
+                    onPortChange = { portInput = it; savePrefs() },
+                    onSlotChange = { slotInput = it; savePrefs() },
+                    onTokenChange = { tokenInput = it; savePrefs() },
+                    onTlsChange = { useTls = it; savePrefs() },
+                    onHevcChange = { useHevcTier1 = it; savePrefs() },
                     onPreviewSurfaceReady = { surf -> previewSurface = surf },
                     onTogglePipeline = {
                         val svc = captureService
@@ -206,6 +235,7 @@ class MainActivity : ComponentActivity() {
                             wsClient.slot = (slotInput.toIntOrNull() ?: 3).coerceIn(1, 9)
                             wsClient.token = tokenInput.trim()
                             wsClient.useTls = useTls
+                            savePrefs()
                             wsClient.connect()
                         }
                     },

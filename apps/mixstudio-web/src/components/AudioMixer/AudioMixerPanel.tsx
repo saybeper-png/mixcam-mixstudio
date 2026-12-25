@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { StreamAudioMeter } from "../../services/audioMeter";
 import type { MixerChannel } from "../../types/studio";
 
 interface AudioMixerPanelProps {
@@ -6,6 +7,7 @@ interface AudioMixerPanelProps {
   pgmSlot: number;
   afv2: boolean;
   ducking: boolean;
+  whepStreams?: Record<number, MediaStream | null>;
   onGainChange: (id: string, gain: number) => void;
   onToggleMute: (id: string) => void;
   onDelayChange: (id: string, delayMs: number) => void;
@@ -13,11 +15,20 @@ interface AudioMixerPanelProps {
   onToggleDucking: () => void;
 }
 
+function slotForRole(role: MixerChannel["role"]): number | null {
+  if (role === "cam1") return 1;
+  if (role === "cam2") return 2;
+  if (role === "cam3") return 3;
+  if (role === "comm") return 4;
+  return null;
+}
+
 export function AudioMixerPanel({
   channels,
   pgmSlot,
   afv2,
   ducking,
+  whepStreams,
   onGainChange,
   onToggleMute,
   onDelayChange,
@@ -25,48 +36,75 @@ export function AudioMixerPanel({
   onToggleDucking,
 }: AudioMixerPanelProps) {
   const [levels, setLevels] = useState<Record<string, number>>({});
+  const [limiterOn, setLimiterOn] = useState(true);
+  const metersRef = useRef<Record<string, StreamAudioMeter>>({});
+
+  useEffect(() => {
+    for (const ch of channels) {
+      const slot = slotForRole(ch.role);
+      if (slot == null) continue;
+      if (!metersRef.current[ch.id]) {
+        metersRef.current[ch.id] = new StreamAudioMeter();
+      }
+      metersRef.current[ch.id].setLimiter(limiterOn);
+      metersRef.current[ch.id].attach(whepStreams?.[slot] ?? null);
+    }
+  }, [channels, whepStreams, limiterOn]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(metersRef.current).forEach((m) => m.detach());
+      metersRef.current = {};
+    };
+  }, []);
+
+  const hasLiveAudio = Object.values(whepStreams ?? {}).some((s) => Boolean(s && s.getAudioTracks().length > 0));
 
   useEffect(() => {
     const id = window.setInterval(() => {
       if (document.hidden) return;
-      const t = performance.now() / 1000;
       const next: Record<string, number> = {};
       let masterSum = 0;
+      let activeCount = 0;
       for (const ch of channels) {
         if (ch.role === "master") continue;
         if (ch.mute) {
           next[ch.id] = 0;
           continue;
         }
-        let base =
-          ch.role === "comm"
-            ? ducking
-              ? 68 + Math.random() * 20
-              : 18 + Math.random() * 14
-            : 28 + 26 * Math.abs(Math.sin(t * 3.4 + ch.name.length));
+        const raw = metersRef.current[ch.id]?.readLevelPct() ?? 0;
+        let scaled = raw * (ch.gain / 80);
         if (ch.role !== "comm") {
-          if (afv2 && !ch.role.endsWith(String(pgmSlot))) base *= 0.42;
-          if (ducking) base *= 0.35;
+          if (afv2 && !ch.role.endsWith(String(pgmSlot))) scaled *= 0.42;
+          if (ducking) scaled *= 0.35;
         }
-        const lvl = Math.min(100, base * (ch.gain / 80));
+        const lvl = Math.min(100, Math.round(scaled));
         next[ch.id] = lvl;
+        if (raw > 0) activeCount += 1;
         masterSum += lvl;
       }
       const master = channels.find((c) => c.role === "master");
       if (master) {
-        next[master.id] = master.mute ? 0 : Math.min(100, (masterSum / 4) * (master.gain / 85));
+        next[master.id] = master.mute
+          ? 0
+          : Math.min(100, Math.round((masterSum / Math.max(1, activeCount || 4)) * (master.gain / 85)));
       }
       setLevels(next);
-    }, 140);
+    }, 120);
     return () => window.clearInterval(id);
   }, [channels, pgmSlot, afv2, ducking]);
 
   return (
     <section className="card">
       <div className="card-title">
-        <span>Аудиомикшер (UI-превью DSP / AFV2 / задержка мс)</span>
+        <span>Аудиомикшер (Web Audio DSP / AFV2 / задержка мс)</span>
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <span style={{ fontSize: 9.5, color: "#fde68a" }}>Демо-уровни (Web Audio DSP — Этап 2)</span>
+          <span style={{ fontSize: 9.5, color: hasLiveAudio ? "#4ade80" : "#94a3b8" }}>
+            {hasLiveAudio ? "● Web Audio DSP: LIVE" : "Ожидание WHEP-аудио"}
+          </span>
+          <button className={`btn-sm ${limiterOn ? "on" : ""}`} onClick={() => setLimiterOn((v) => !v)}>
+            Limiter -3dB: {limiterOn ? "ВКЛ" : "ВЫКЛ"}
+          </button>
           <button className={`btn-sm ${afv2 ? "on" : ""}`} onClick={onToggleAfv2}>
             AFV2: {afv2 ? "ВКЛ" : "ВЫКЛ"}
           </button>

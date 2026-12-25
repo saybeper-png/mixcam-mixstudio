@@ -26,9 +26,9 @@ struct ContentView: View {
     @State private var showQrScanner = false
     @State private var showGridGuides = false
     @State private var burnInOffset = CGSize.zero
-    @State private var srtPort: Int = 8890
-    @State private var srtPassphrase: String = "dev-publish-pass"
-    @State private var useHevc: Bool = false
+    @AppStorage("mixcam_srt_port") private var srtPort: Int = 8890
+    @AppStorage("mixcam_srt_passphrase") private var srtPassphrase: String = "dev-publish-pass"
+    @AppStorage("mixcam_use_hevc") private var useHevc: Bool = false
 
     var tallyColor: Color {
         switch camera.tallyState {
@@ -196,6 +196,9 @@ struct ContentView: View {
         }
         .onAppear {
             camera.requestAndStart(fps: 60)
+            if !ws.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !ws.isConnected {
+                ws.connect()
+            }
         }
         .sheet(isPresented: $showConnectSheet) {
             NavigationStack {
@@ -236,6 +239,7 @@ struct ContentView: View {
                         } else {
                             ws.token = code
                         }
+                        ws.saveSettings()
                     }
                 }
                 .navigationTitle("Подключение MixStudio")
