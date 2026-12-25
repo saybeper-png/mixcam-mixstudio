@@ -1,7 +1,7 @@
 import Foundation
 import UIKit
 
-final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSocketDelegate {
+final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSocketDelegate, @unchecked Sendable {
     @Published var isConnected = false
     @Published var lastStatus: String = "Отключено"
     @Published var serverHost: String = "192.168.50.10"
@@ -11,13 +11,13 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
     @Published var useTls: Bool = true
     @Published var measuredRttMs: Double = 0.0
 
-    var onTallyChanged: ((TallyState, Bool) -> Void)?
-    var onRecordingCommand: ((Bool, String?) -> Void)?
-    var onFailoverPromoted: ((Int) -> Void)?
-    var onCameraControl: ((String, Double) -> Void)?
-    var onCameraCue: ((String, Int) -> Void)?
-    var onProtocolError: ((Int, String) -> Void)?
-    var telemetryProvider: (() -> CameraTelemetry?)?
+    var onTallyChanged: (@Sendable (TallyState, Bool) -> Void)?
+    var onRecordingCommand: (@Sendable (Bool, String?) -> Void)?
+    var onFailoverPromoted: (@Sendable (Int) -> Void)?
+    var onCameraControl: (@Sendable (String, Double) -> Void)?
+    var onCameraCue: (@Sendable (String, Int) -> Void)?
+    var onProtocolError: (@Sendable (Int, String) -> Void)?
+    var telemetryProvider: (@MainActor () -> CameraTelemetry?)?
 
     private var task: URLSessionWebSocketTask?
     private lazy var session: URLSession = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
@@ -153,11 +153,11 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
 
     func sendRegister() {
         let payload: [String: Any] = [
-            "device_id": UIDevice.current.identifierForVendor?.uuidString ?? "ios-cam",
+            "device_id": "ios-cam-\(slot)",
             "label": "КАМ \(slot) · iOS",
             "slot": slot,
             "tier": "tier1",
-            "os": "iOS \(UIDevice.current.systemVersion)",
+            "os": "iOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
             "caps": ["cfr60", "hevc", "oled_tally", "dockkit"],
             "srt_path": "cam\(slot)",
             "battery_temp_only": false
@@ -166,18 +166,20 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
     }
 
     func sendTelemetry() {
-        guard let t = telemetryProvider?() else { return }
-        let payload: [String: Any] = [
-            "slot": slot,
-            "fps_avg": t.fpsAvg,
-            "fps_drop": t.fpsDrop,
-            "temp_c": t.tempC,
-            "bat_pct": t.batPct,
-            "rtt_ms": measuredRttMs,
-            "temp_source": t.tempSource,
-            "thermal_state": t.thermalState
-        ]
-        sendEnvelope(type: "telemetry.report", payload: payload)
+        Task { @MainActor in
+            guard let t = self.telemetryProvider?() else { return }
+            let payload: [String: Any] = [
+                "slot": self.slot,
+                "fps_avg": t.fpsAvg,
+                "fps_drop": t.fpsDrop,
+                "temp_c": t.tempC,
+                "bat_pct": t.batPct,
+                "rtt_ms": self.measuredRttMs,
+                "temp_source": t.tempSource,
+                "thermal_state": t.thermalState
+            ]
+            self.sendEnvelope(type: "telemetry.report", payload: payload)
+        }
     }
 
     private func listen() {

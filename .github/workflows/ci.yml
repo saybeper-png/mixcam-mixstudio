@@ -192,6 +192,7 @@ jobs:
             -project MixCam.xcodeproj \
             -scheme MixCam \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -configuration Release \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \

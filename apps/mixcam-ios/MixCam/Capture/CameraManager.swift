@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Combine
 import Foundation
 import UIKit
@@ -92,19 +92,19 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var activeCueText: String?
     @Published var permissionError: String?
 
-    let session = AVCaptureSession()
-    private var videoDevice: AVCaptureDevice?
-    private var videoDataOutput: AVCaptureVideoDataOutput?
-    private var audioDataOutput: AVCaptureAudioDataOutput?
+    nonisolated let session = AVCaptureSession()
+    private nonisolated(unsafe) var videoDevice: AVCaptureDevice?
+    private nonisolated(unsafe) var videoDataOutput: AVCaptureVideoDataOutput?
+    private nonisolated(unsafe) var audioDataOutput: AVCaptureAudioDataOutput?
     private let sessionQueue = DispatchQueue(label: "com.mixcam.capture.session")
     private let outputQueue = DispatchQueue(label: "com.mixcam.capture.output")
     private let audioQueue = DispatchQueue(label: "com.mixcam.capture.audio")
-    private let videoEncoder = VideoToolboxEncoder()
-    private let recorder = FragmentedMp4Recorder()
-    private let srtTransport = SrtTransportAdapter()
-    private let pipelineState = CapturePipelineState()
+    private nonisolated let videoEncoder = VideoToolboxEncoder()
+    private nonisolated let recorder = FragmentedMp4Recorder()
+    private nonisolated let srtTransport = SrtTransportAdapter()
+    private nonisolated let pipelineState = CapturePipelineState()
     private var statsTimer: Timer?
-    private var observers: [NSObjectProtocol] = []
+    private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
     private var previousBrightness: CGFloat?
 
     override init() {
