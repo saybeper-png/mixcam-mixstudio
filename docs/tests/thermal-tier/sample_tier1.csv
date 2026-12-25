@@ -1,0 +1,5 @@
+ts_ms,match_id,slot,fps_avg,fps_drop,temp_c,bat_pct,rtt_ms,ntp_off_ms,temp_source,thermal_state
+1798031200000,thermal_run_01,1,60.00,0.00,33.5,100.0,10.2,0.4,thermal_state,nominal
+1798033000000,thermal_run_01,1,59.98,0.03,36.2,92.0,11.0,0.5,thermal_state,nominal
+1798034800000,thermal_run_01,1,59.96,0.04,38.4,85.0,11.4,0.4,thermal_state,nominal
+1798036600000,thermal_run_01,1,59.95,0.05,39.1,78.0,12.1,0.6,thermal_state,fair

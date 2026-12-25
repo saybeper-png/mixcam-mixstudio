@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSCameraUsageDescription</key>
+    <string>MixCam использует камеру для мультикамерной трансляции и локальной записи матча.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>MixCam использует микрофон для захвата звука зала и синхронизации таймкода.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>MixCam подключается к локальному серверу MixStudio по Wi-Fi для управления Tally и телеметрии.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_mixcam._tcp</string>
+    </array>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+</dict>
+</plist>

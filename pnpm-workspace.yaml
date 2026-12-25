@@ -1,0 +1,5 @@
+packages:
+  - "apps/mixstudio-web"
+
+allowBuilds:
+  esbuild: true

@@ -1,0 +1,249 @@
+import Foundation
+import UIKit
+
+final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSocketDelegate {
+    @Published var isConnected = false
+    @Published var lastStatus: String = "Отключено"
+    @Published var serverHost: String = "192.168.50.10"
+    @Published var port: Int = 8443
+    @Published var token: String = ""
+    @Published var slot: Int = 2
+    @Published var useTls: Bool = true
+    @Published var measuredRttMs: Double = 0.0
+
+    var onTallyChanged: ((TallyState, Bool) -> Void)?
+    var onRecordingCommand: ((Bool, String?) -> Void)?
+    var onFailoverPromoted: ((Int) -> Void)?
+    var onCameraControl: ((String, Double) -> Void)?
+    var onCameraCue: ((String, Int) -> Void)?
+    var onProtocolError: ((Int, String) -> Void)?
+    var telemetryProvider: (() -> CameraTelemetry?)?
+
+    private var task: URLSessionWebSocketTask?
+    private lazy var session: URLSession = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+    private var telemetryTimer: Timer?
+    private var reconnectWorkItem: DispatchWorkItem?
+    private var manualDisconnect = false
+    private var reconnectDelaySec: TimeInterval = 1.5
+
+    deinit {
+        telemetryTimer?.invalidate()
+        reconnectWorkItem?.cancel()
+        session.invalidateAndCancel()
+    }
+
+    func connect() {
+        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedToken.isEmpty else {
+            Task { @MainActor in self.lastStatus = "Укажите токен или отсканируйте QR" }
+            return
+        }
+        manualDisconnect = false
+        reconnectWorkItem?.cancel()
+        task?.cancel(with: .goingAway, reason: nil)
+
+        let scheme = useTls ? "wss" : "ws"
+        var comps = URLComponents()
+        comps.scheme = scheme
+        comps.host = serverHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        comps.port = port
+        comps.path = "/ws/v1"
+        comps.queryItems = [URLQueryItem(name: "token", value: trimmedToken)]
+
+        guard let url = comps.url else {
+            Task { @MainActor in self.lastStatus = "Неверный URL" }
+            return
+        }
+
+        Task { @MainActor in self.lastStatus = "Подключение..." }
+        let ws = session.webSocketTask(with: url)
+        task = ws
+        ws.resume()
+        listen()
+    }
+
+    func disconnect() {
+        manualDisconnect = true
+        reconnectWorkItem?.cancel()
+        telemetryTimer?.invalidate()
+        telemetryTimer = nil
+        task?.cancel(with: .goingAway, reason: nil)
+        task = nil
+        Task { @MainActor in
+            self.isConnected = false
+            self.lastStatus = "Отключено"
+        }
+    }
+
+    // MARK: - URLSessionWebSocketDelegate (true handshake state)
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        reconnectDelaySec = 1.5
+        Task { @MainActor in
+            self.isConnected = true
+            self.lastStatus = "WS: Онлайн"
+        }
+        sendRegister()
+        startTelemetryLoop()
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        telemetryTimer?.invalidate()
+        telemetryTimer = nil
+        Task { @MainActor in
+            self.isConnected = false
+            self.lastStatus = "Закрыто (\(closeCode.rawValue))"
+        }
+        if closeCode.rawValue != 4001 && closeCode.rawValue != 4003 && closeCode.rawValue != 4009 {
+            scheduleReconnect()
+        }
+    }
+
+    private func scheduleReconnect() {
+        guard !manualDisconnect else { return }
+        reconnectWorkItem?.cancel()
+        let delay = reconnectDelaySec
+        reconnectDelaySec = min(30.0, reconnectDelaySec * 2.0)
+        let work = DispatchWorkItem { [weak self] in self?.connect() }
+        reconnectWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func startTelemetryLoop() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.telemetryTimer?.invalidate()
+            self.telemetryTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+                self?.measurePingAndSendTelemetry()
+            }
+        }
+    }
+
+    private func measurePingAndSendTelemetry() {
+        let pingStart = Date()
+        task?.sendPing { [weak self] err in
+            guard let self else { return }
+            if err == nil {
+                let rtt = Date().timeIntervalSince(pingStart) * 1000.0
+                Task { @MainActor in self.measuredRttMs = rtt }
+            }
+            self.sendTelemetry()
+        }
+    }
+
+    private func sendEnvelope(type: String, payload: [String: Any]) {
+        guard let task else { return }
+        let env: [String: Any] = [
+            "id": UUID().uuidString.lowercased(),
+            "type": type,
+            "ts_ms": Int64(Date().timeIntervalSince1970 * 1000),
+            "token": token,
+            "payload": payload
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: env),
+              let text = String(data: data, encoding: .utf8) else { return }
+
+        task.send(.string(text)) { [weak self] err in
+            if let err {
+                Task { @MainActor in
+                    self?.lastStatus = "Ошибка отправки: \(err.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    func sendRegister() {
+        let payload: [String: Any] = [
+            "device_id": UIDevice.current.identifierForVendor?.uuidString ?? "ios-cam",
+            "label": "КАМ \(slot) · iOS",
+            "slot": slot,
+            "tier": "tier1",
+            "os": "iOS \(UIDevice.current.systemVersion)",
+            "caps": ["cfr60", "hevc", "oled_tally", "dockkit"],
+            "srt_path": "cam\(slot)",
+            "battery_temp_only": false
+        ]
+        sendEnvelope(type: "camera.register", payload: payload)
+    }
+
+    func sendTelemetry() {
+        guard let t = telemetryProvider?() else { return }
+        let payload: [String: Any] = [
+            "slot": slot,
+            "fps_avg": t.fpsAvg,
+            "fps_drop": t.fpsDrop,
+            "temp_c": t.tempC,
+            "bat_pct": t.batPct,
+            "rtt_ms": measuredRttMs,
+            "temp_source": t.tempSource,
+            "thermal_state": t.thermalState
+        ]
+        sendEnvelope(type: "telemetry.report", payload: payload)
+    }
+
+    private func listen() {
+        task?.receive { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                self.telemetryTimer?.invalidate()
+                self.telemetryTimer = nil
+                Task { @MainActor in
+                    self.isConnected = false
+                    self.lastStatus = "Разрыв WS: \(error.localizedDescription)"
+                }
+                self.scheduleReconnect()
+            case .success(let message):
+                if case .string(let text) = message {
+                    self.handleIncoming(text)
+                }
+                self.listen()
+            }
+        }
+    }
+
+    private func handleIncoming(_ text: String) {
+        guard let data = text.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = json["type"] as? String,
+              let payload = json["payload"] as? [String: Any] else { return }
+
+        switch type {
+        case "error":
+            let code = payload["code"] as? Int ?? 4009
+            let name = payload["name"] as? String ?? "ERROR"
+            onProtocolError?(code, name)
+            if code == 4001 || code == 4003 {
+                manualDisconnect = true
+                reconnectWorkItem?.cancel()
+            }
+        case "tally.set":
+            let targetSlot = payload["slot"] as? Int ?? slot
+            guard targetSlot == slot else { return }
+            let stateStr = payload["state"] as? String ?? "OFF"
+            let lockOled = payload["lock_oled"] as? Bool ?? false
+            onTallyChanged?(TallyState(rawValue: stateStr) ?? .off, lockOled)
+        case "recording.start":
+            onRecordingCommand?(true, payload["match_id"] as? String)
+        case "recording.stop":
+            onRecordingCommand?(false, payload["match_id"] as? String)
+        case "failover.promote":
+            if let promoted = payload["promoted_slot"] as? Int {
+                onFailoverPromoted?(promoted)
+            }
+        case "camera.control":
+            let targetSlot = payload["slot"] as? Int ?? slot
+            guard targetSlot == slot,
+                  let param = payload["param"] as? String,
+                  let value = payload["value"] as? Double else { return }
+            onCameraControl?(param, value)
+        case "camera.cue":
+            let targetSlot = payload["slot"] as? Int ?? slot
+            guard targetSlot == slot,
+                  let cueText = payload["text"] as? String else { return }
+            let durationMs = payload["duration_ms"] as? Int ?? 4000
+            onCameraCue?(cueText, durationMs)
+        default:
+            break
+        }
+    }
+}

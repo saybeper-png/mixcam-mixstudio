@@ -1,0 +1,10 @@
+{
+  "name": "MixStudio v1.5 — Пульт режиссёра",
+  "short_name": "MixStudio",
+  "start_url": "/studio",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120"
+}

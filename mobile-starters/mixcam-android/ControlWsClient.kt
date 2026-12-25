@@ -1,0 +1,203 @@
+package com.mixcam.android
+
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.math.min
+
+class ControlWsClient(
+    var host: String = "192.168.50.10",
+    var port: Int = 8443,
+    var token: String = "",
+    var slot: Int = 3,
+    var useTls: Boolean = true
+) {
+    private val httpClient = OkHttpClient.Builder()
+        .pingInterval(15, TimeUnit.SECONDS)
+        .build()
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var webSocket: WebSocket? = null
+    private var telemetryRunnable: Runnable? = null
+    private var reconnectRunnable: Runnable? = null
+    private var manualDisconnect = false
+    private var reconnectDelayMs = 1500L
+    private var lastCommandSentMs = 0L
+    private var measuredRttMs = 0.0
+
+    var onTallyChanged: ((String, Boolean) -> Unit)? = null
+    var onRecordingCommand: ((Boolean, String?) -> Unit)? = null
+    var onFailoverPromoted: ((Int) -> Unit)? = null
+    var onConnectionChanged: ((Boolean, String) -> Unit)? = null
+    var onProtocolError: ((Int, String) -> Unit)? = null
+    var telemetryProvider: (() -> AndroidTelemetry?)? = null
+
+    fun connect() {
+        if (token.isBlank()) {
+            onConnectionChanged?.invoke(false, "Укажите токен или отсканируйте QR")
+            return
+        }
+        manualDisconnect = false
+        cancelReconnect()
+        webSocket?.close(1000, "Reconnecting")
+
+        val scheme = if (useTls) "wss" else "ws"
+        val encodedToken = URLEncoder.encode(token.trim(), "UTF-8")
+        val url = "$scheme://$host:$port/ws/v1?token=$encodedToken"
+        val request = Request.Builder().url(url).build()
+
+        webSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) {
+                reconnectDelayMs = 1500L
+                onConnectionChanged?.invoke(true, "WS: Онлайн ($scheme)")
+                sendRegister()
+                startTelemetryLoop()
+            }
+
+            override fun onMessage(ws: WebSocket, text: String) {
+                handleIncoming(text)
+            }
+
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                stopTelemetryLoop()
+                onConnectionChanged?.invoke(false, "Ошибка WS: ${t.message}")
+                scheduleReconnect()
+            }
+
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                stopTelemetryLoop()
+                onConnectionChanged?.invoke(false, "Отключено ($code)")
+                if (code != 4001 && code != 4003 && code != 4009) {
+                    scheduleReconnect()
+                }
+            }
+        })
+    }
+
+    fun disconnect() {
+        manualDisconnect = true
+        cancelReconnect()
+        stopTelemetryLoop()
+        webSocket?.close(1000, "Client stopped")
+        webSocket = null
+        onConnectionChanged?.invoke(false, "Отключено")
+    }
+
+    private fun scheduleReconnect() {
+        if (manualDisconnect) return
+        cancelReconnect()
+        val delay = reconnectDelayMs
+        reconnectDelayMs = min(30000L, reconnectDelayMs * 2)
+        val r = Runnable { connect() }
+        reconnectRunnable = r
+        handler.postDelayed(r, delay)
+    }
+
+    private fun cancelReconnect() {
+        reconnectRunnable?.let { handler.removeCallbacks(it) }
+        reconnectRunnable = null
+    }
+
+    private fun sendEnvelope(type: String, payload: JSONObject) {
+        val env = JSONObject()
+            .put("id", UUID.randomUUID().toString())
+            .put("type", type)
+            .put("ts_ms", System.currentTimeMillis())
+            .put("token", token)
+            .put("payload", payload)
+        lastCommandSentMs = System.currentTimeMillis()
+        webSocket?.send(env.toString())
+    }
+
+    fun sendRegister() {
+        val payload = JSONObject()
+            .put("device_id", "${Build.MANUFACTURER}-${Build.MODEL}")
+            .put("label", "КАМ $slot · Android")
+            .put("slot", slot)
+            .put("tier", "tier2")
+            .put("os", "Android ${Build.VERSION.RELEASE}")
+            .put("caps", JSONArray(listOf("cfr60", "h264", "oled_tally")))
+            .put("srt_path", "cam$slot")
+            .put("battery_temp_only", true)
+        sendEnvelope("camera.register", payload)
+    }
+
+    fun sendTelemetry() {
+        val t = telemetryProvider?.invoke() ?: return
+        val payload = JSONObject()
+            .put("slot", slot)
+            .put("fps_avg", t.fpsAvg)
+            .put("fps_drop", t.fpsDrop)
+            .put("temp_c", t.tempC)
+            .put("bat_pct", t.batPct)
+            .put("rtt_ms", measuredRttMs)
+            .put("temp_source", t.tempSource)
+            .put("thermal_state", t.thermalState)
+        sendEnvelope("telemetry.report", payload)
+    }
+
+    private fun startTelemetryLoop() {
+        stopTelemetryLoop()
+        val runnable = object : Runnable {
+            override fun run() {
+                sendTelemetry()
+                handler.postDelayed(this, 2000L)
+            }
+        }
+        telemetryRunnable = runnable
+        handler.post(runnable)
+    }
+
+    private fun stopTelemetryLoop() {
+        telemetryRunnable?.let { handler.removeCallbacks(it) }
+        telemetryRunnable = null
+    }
+
+    private fun handleIncoming(text: String) {
+        runCatching {
+            val json = JSONObject(text)
+            val type = json.optString("type")
+            val payload = json.optJSONObject("payload") ?: return
+            when (type) {
+                "ack" -> {
+                    if (lastCommandSentMs > 0L) {
+                        measuredRttMs = (System.currentTimeMillis() - lastCommandSentMs).coerceAtLeast(0L).toDouble()
+                    }
+                }
+                "error" -> {
+                    val code = payload.optInt("code", 4009)
+                    val name = payload.optString("name", "ERROR")
+                    onProtocolError?.invoke(code, name)
+                    if (code == 4001 || code == 4003) {
+                        manualDisconnect = true
+                        cancelReconnect()
+                    }
+                }
+                "tally.set" -> {
+                    val targetSlot = payload.optInt("slot", slot)
+                    if (targetSlot == slot) {
+                        val state = payload.optString("state", "OFF")
+                        val lockOled = payload.optBoolean("lock_oled", false)
+                        onTallyChanged?.invoke(state, lockOled)
+                    }
+                }
+                "recording.start" -> onRecordingCommand?.invoke(true, payload.optString("match_id"))
+                "recording.stop" -> onRecordingCommand?.invoke(false, payload.optString("match_id"))
+                "failover.promote" -> {
+                    val promoted = payload.optInt("promoted_slot", -1)
+                    if (promoted > 0) onFailoverPromoted?.invoke(promoted)
+                }
+            }
+        }
+    }
+}

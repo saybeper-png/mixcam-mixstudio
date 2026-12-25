@@ -1,0 +1,209 @@
+name: MixCam CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/control-plane/requirements.txt httpx pyyaml pytest
+
+      - name: Python syntax check (py_compile)
+        run: |
+          python -m py_compile \
+            services/control-plane/config.py \
+            services/control-plane/security.py \
+            services/control-plane/validator.py \
+            services/control-plane/store.py \
+            services/control-plane/server.py \
+            services/control-plane/send_test_event.py \
+            scripts/test_ws_roundtrip.py \
+            scripts/load_test_ws.py \
+            scripts/thermal_test_analyzer.py \
+            scripts/check_licenses.py \
+            scripts/generate_local_ca.py \
+            packages/protocol-ws/scripts/generate_types.py
+
+      - name: Run full backend, security & contract pytest suite
+        run: pytest -v services/control-plane/tests
+
+      - name: Run strict WebSocket roundtrip smoke test
+        run: python scripts/test_ws_roundtrip.py
+
+      - name: Validate YAML, Compose security invariants & JSON Schema (Draft 2020-12)
+        run: |
+          python - << 'EOF'
+          import json, yaml, jsonschema
+          for y in ("docker-compose.yml", "services/mediamtx/mediamtx.yml", ".github/workflows/ci.yml"):
+              with open(y, encoding="utf-8") as f:
+                  yaml.safe_load(f)
+              print("[OK] YAML:", y)
+
+          # Compose security invariants
+          compose = yaml.safe_load(open("docker-compose.yml", encoding="utf-8"))
+          mtx = compose["services"]["mediamtx"]
+          assert not str(mtx["image"]).endswith(":latest"), "mediamtx image must be pinned"
+          for p in mtx.get("ports", []):
+              if "9997" in str(p):
+                  assert str(p).startswith("127.0.0.1:"), f"MediaMTX API must be loopback-only: {p}"
+          cp = compose["services"]["control-plane"]
+          assert any("MIXCAM_PORT" in str(p) for p in cp.get("ports", [])), "Control Plane port must use MIXCAM_PORT"
+          print("[OK] docker-compose.yml security invariants")
+
+          # JSON Schema completeness + positive & negative fixtures
+          schema = json.load(open("packages/protocol-ws/mixcam-control-v0.1.schema.json", encoding="utf-8"))
+          enum_types = schema["properties"]["type"]["enum"]
+          allof_types = [c["if"]["properties"]["type"]["const"] for c in schema["allOf"]]
+          missing = [t for t in enum_types if t not in allof_types]
+          assert not missing, f"Missing allOf payload schemas: {missing}"
+
+          v = jsonschema.Draft202012Validator(schema)
+          examples = json.load(open("packages/protocol-ws/examples.json", encoding="utf-8"))
+          seen_types = {ex["type"] for ex in examples}
+          uncovered = [t for t in enum_types if t not in seen_types]
+          assert not uncovered, f"Missing valid examples for types: {uncovered}"
+          for ex in examples:
+              v.validate(ex)
+          print(f"[OK] Valid examples passed: {len(examples)} covering all {len(enum_types)} types")
+
+          invalid_examples = json.load(open("packages/protocol-ws/invalid_examples.json", encoding="utf-8"))
+          for inv in invalid_examples:
+              errors = list(v.iter_errors(inv["message"]))
+              assert errors, f"Invalid fixture unexpectedly passed: {inv['desc']}"
+          print(f"[OK] Invalid examples properly rejected: {len(invalid_examples)}")
+          EOF
+
+      - name: Verify generated TS/Swift/Kotlin protocol types are up-to-date
+        run: python packages/protocol-ws/scripts/generate_types.py --check
+
+      - name: Run license hygiene check (no accidental GPL/AGPL)
+        run: python scripts/check_licenses.py
+
+      - name: Set up pnpm and build MixStudio Web (React + TS + Vite)
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Install & build MixStudio Web
+        run: |
+          pnpm install --frozen-lockfile || pnpm install
+          pnpm --filter @mixcam/mixstudio-web build
+
+      - name: Check inline JavaScript in scoreboard.html with node --check
+        run: |
+          python - << 'EOF'
+          import os, re, subprocess, tempfile
+          for path in ("packages/html5-overlays/scoreboard.html",):
+              html = open(path, encoding="utf-8").read()
+              scripts = re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>", html, re.S)
+              assert scripts, path
+              for i, code in enumerate(scripts):
+                  tf = tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8")
+                  tf.write(code); tf.close()
+                  try:
+                      subprocess.run(["node", "--check", tf.name], check=True)
+                      print(f"[OK] JS: {path} (block {i+1})")
+                  finally:
+                      os.unlink(tf.name)
+          EOF
+
+      - name: Validate mobile XML / Plist snippets
+        run: |
+          python - << 'EOF'
+          import plistlib, xml.etree.ElementTree as ET
+          for xml_path in (
+              "mobile-starters/mixcam-android/AndroidManifest.snippet.xml",
+              "mobile-starters/mixcam-android/network_security_config.snippet.xml",
+          ):
+              tree = ET.parse(xml_path)
+              print("[OK] XML:", xml_path)
+          manifest_text = open("mobile-starters/mixcam-android/AndroidManifest.snippet.xml", encoding="utf-8").read()
+          assert "FOREGROUND_SERVICE_MICROPHONE" in manifest_text, "Missing FOREGROUND_SERVICE_MICROPHONE"
+          assert 'usesCleartextTraffic="false"' in manifest_text, "usesCleartextTraffic must be false"
+          with open("mobile-starters/mixcam-ios/Info.plist.snippet", "rb") as f:
+              plistlib.load(f)
+          print("[OK] Plist: mobile-starters/mixcam-ios/Info.plist.snippet")
+          EOF
+
+      - name: Verify thermal test analyzer against sample CSV
+        run: python scripts/thermal_test_analyzer.py docs/tests/thermal-tier/sample_tier1.csv --assert-tier tier1
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Run Android unit tests & build Debug APK (apps/mixcam-android)
+        working-directory: apps/mixcam-android
+        run: gradle testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mixcam-android-debug-apk
+          path: apps/mixcam-android/app/build/outputs/apk/debug/*.apk
+
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run SwiftPM MixCamCore unit tests
+        working-directory: apps/mixcam-ios
+        run: swift test
+
+      - name: Install XcodeGen and build unsigned iOS .ipa (iphoneos)
+        working-directory: apps/mixcam-ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild \
+            -project MixCam.xcodeproj \
+            -scheme MixCam \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          mkdir -p build/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/MixCam.app build/Payload/
+          cd build && zip -qry MixCam-unsigned.ipa Payload
+
+      - name: Upload unsigned iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mixcam-ios-unsigned-ipa
+          path: apps/mixcam-ios/build/MixCam-unsigned.ipa

@@ -1,0 +1,83 @@
+services:
+  mediamtx:
+    # Pinned major/minor release (avoid floating :latest in production)
+    image: bluenviron/mediamtx:1.23.0
+    container_name: mixcam-mediamtx
+    restart: unless-stopped
+    ports:
+      - "8890:8890/udp"          # SRT ingest (cam1..cam4, pgm)
+      - "8554:8554/tcp"          # RTSP
+      - "1935:1935/tcp"          # RTMP
+      - "8888:8888/tcp"          # HLS / fMP4
+      - "8889:8889/tcp"          # WebRTC HTTP (WHIP/WHEP)
+      - "8189:8189/udp"          # WebRTC ICE UDP
+      - "127.0.0.1:9997:9997"    # MediaMTX Control API — loopback only!
+    volumes:
+      - ./services/mediamtx/mediamtx.yml:/mediamtx.yml:ro
+      - ./data/recordings:/recordings
+    networks:
+      - mixcam-lan
+
+  control-plane:
+    build:
+      context: ./services/control-plane
+    container_name: mixcam-control-plane
+    restart: unless-stopped
+    environment:
+      - MIXCAM_ENV=${MIXCAM_ENV:-dev}
+      - MIXCAM_AUTH_TOKEN=${MIXCAM_AUTH_TOKEN:-dev-secret-token}
+      - MIXCAM_VIEWER_TOKEN=${MIXCAM_VIEWER_TOKEN:-dev-viewer-token}
+      - MIXCAM_JWT_SECRET=${MIXCAM_JWT_SECRET:-}
+      - MIXCAM_REQUIRE_AUTH=${MIXCAM_REQUIRE_AUTH:-true}
+      - MIXCAM_PORT=${MIXCAM_PORT:-8080}
+      - MIXCAM_DB_PATH=/app/data/mixcam.sqlite
+      - MIXCAM_FAILOVER_TIMEOUT_SEC=${MIXCAM_FAILOVER_TIMEOUT_SEC:-3.0}
+      - MIXCAM_AUTO_FAILOVER=${MIXCAM_AUTO_FAILOVER:-true}
+      - MIXCAM_OCR_AUTO_THRESHOLD=${MIXCAM_OCR_AUTO_THRESHOLD:-0.90}
+      - MIXCAM_REQUIRE_CONSENT_FOR_PUBLIC=${MIXCAM_REQUIRE_CONSENT_FOR_PUBLIC:-true}
+      - MIXCAM_MEDIAMTX_API_URL=http://mediamtx:9997
+      - MIXCAM_MEDIAMTX_API_USER=${MIXCAM_MEDIAMTX_API_USER:-mixcam-api}
+      - MIXCAM_MEDIAMTX_API_PASS=${MIXCAM_MEDIAMTX_API_PASS:-dev-mediamtx-api-pass}
+      - MIXCAM_MEDIAMTX_WHEP_BASE=${MIXCAM_MEDIAMTX_WHEP_BASE:-}
+      - MIXCAM_ALLOWED_ORIGINS=${MIXCAM_ALLOWED_ORIGINS:-}
+      - MIXCAM_TLS_CERTFILE=${MIXCAM_TLS_CERTFILE:-}
+      - MIXCAM_TLS_KEYFILE=${MIXCAM_TLS_KEYFILE:-}
+    ports:
+      - "${MIXCAM_PORT:-8080}:${MIXCAM_PORT:-8080}"
+    volumes:
+      - ./apps/mixstudio-web:/app/studio:ro
+      - ./packages/html5-overlays:/app/overlays:ro
+      - ./packages/protocol-ws:/app/protocol:ro
+      - ./data:/app/data
+      - ./certs:/certs:ro
+    depends_on:
+      - mediamtx
+    networks:
+      - mixcam-lan
+
+  # Optional LGPL-safe replay ring-buffer worker profile (Stage 1).
+  # Activate with: docker compose --profile replay up -d
+  # Uses MediaMTX fMP4 recordings in ./data/recordings without GPL x264/x265 codecs.
+  replay-worker:
+    profiles: ["replay"]
+    build:
+      context: ./services/replay-worker
+    container_name: mixcam-replay-worker
+    restart: unless-stopped
+    environment:
+      - MIXCAM_WS_URL=ws://control-plane:${MIXCAM_PORT:-8080}/ws/v1
+      - MIXCAM_AUTH_TOKEN=${MIXCAM_AUTH_TOKEN:-dev-secret-token}
+      - MIXCAM_RECORDINGS_DIR=/recordings
+      - MIXCAM_EXPORTS_DIR=/app/data/exports
+    volumes:
+      - ./data/recordings:/recordings:ro
+      - ./data/exports:/app/data/exports
+    depends_on:
+      - control-plane
+      - mediamtx
+    networks:
+      - mixcam-lan
+
+networks:
+  mixcam-lan:
+    driver: bridge

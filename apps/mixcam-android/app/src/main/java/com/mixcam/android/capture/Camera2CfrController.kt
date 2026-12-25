@@ -1,0 +1,244 @@
+package com.mixcam.android.capture
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.hardware.camera2.CameraAccessException
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Range
+import android.view.Surface
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+data class CaptureFpsStats(
+    val fpsAvg: Double,
+    val fpsDropPct: Double,
+    val lockedAeAf: Boolean
+)
+
+/**
+ * Real Camera2 CFR capture controller:
+ * - Selects rear wide camera and locks AE target FPS range ([60,60] or [30,30] fallback)
+ * - Outputs zero-copy frames directly to MediaCodec's input Surface (+ optional preview Surface)
+ * - Tracks real frame timestamps to compute fpsAvg & fpsDropPct
+ */
+class Camera2CfrController(private val context: Context) {
+    private val cameraManager = context.getSystemService(CameraManager::class.java)
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
+    private var cameraDevice: CameraDevice? = null
+    private var captureSession: CameraCaptureSession? = null
+    private var outputSurfaces: List<Surface> = emptyList()
+    private var targetFps: Int = 60
+    private var lockedRange: Range<Int> = Range(60, 60)
+
+    @Volatile
+    var isAeAfLocked: Boolean = false
+        private set
+
+    @Volatile
+    private var remoteZoomRatio: Float = 1.0f
+
+    @Volatile
+    private var remoteEvSteps: Int = 0
+
+    private val frameCountWindow = AtomicInteger(0)
+    private val droppedFramesWindow = AtomicInteger(0)
+    private val windowStartNs = AtomicLong(0L)
+    private val lastFrameNs = AtomicLong(0L)
+
+    @Volatile
+    private var lastFpsAvg: Double = 60.0
+
+    @Volatile
+    private var lastFpsDropPct: Double = 0.0
+
+    @SuppressLint("MissingPermission")
+    fun start(
+        surfaces: List<Surface>,
+        requestedFps: Int = 60,
+        onError: (String) -> Unit = {}
+    ) {
+        stop()
+        if (surfaces.isEmpty()) return
+        outputSurfaces = surfaces
+        targetFps = requestedFps
+        lastFpsAvg = requestedFps.toDouble()
+        lastFpsDropPct = 0.0
+        windowStartNs.set(System.nanoTime())
+        lastFrameNs.set(0L)
+        frameCountWindow.set(0)
+        droppedFramesWindow.set(0)
+
+        val ht = HandlerThread("MixCam-Camera2").apply { start() }
+        thread = ht
+        val h = Handler(ht.looper)
+        handler = h
+
+        val camId = findBackCameraId()
+        if (camId == null) {
+            onError("Тыловая камера не найдена")
+            return
+        }
+
+        lockedRange = chooseCfrRange(camId, requestedFps)
+
+        try {
+            cameraManager.openCamera(camId, object : CameraDevice.StateCallback() {
+                override fun onOpened(camera: CameraDevice) {
+                    cameraDevice = camera
+                    createCaptureSession(camera)
+                }
+
+                override fun onDisconnected(camera: CameraDevice) {
+                    camera.close()
+                    cameraDevice = null
+                }
+
+                override fun onError(camera: CameraDevice, error: Int) {
+                    camera.close()
+                    cameraDevice = null
+                    onError("Camera2 error code: $error")
+                }
+            }, h)
+        } catch (e: CameraAccessException) {
+            onError("CameraAccessException: ${e.reason}")
+        }
+    }
+
+    private fun findBackCameraId(): String? {
+        return try {
+            cameraManager.cameraIdList.firstOrNull { id ->
+                val chars = cameraManager.getCameraCharacteristics(id)
+                chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            } ?: cameraManager.cameraIdList.firstOrNull()
+        } catch (_: CameraAccessException) {
+            null
+        }
+    }
+
+    private fun chooseCfrRange(camId: String, requestedFps: Int): Range<Int> {
+        return try {
+            val chars = cameraManager.getCameraCharacteristics(camId)
+            val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) ?: emptyArray()
+            val exact = ranges.firstOrNull { it.lower == requestedFps && it.upper == requestedFps }
+            val fallback30 = ranges.firstOrNull { it.lower == 30 && it.upper == 30 }
+            val bestCovering = ranges.filter { it.upper >= requestedFps }.maxByOrNull { it.lower }
+            exact ?: fallback30 ?: bestCovering ?: Range(requestedFps, requestedFps)
+        } catch (_: CameraAccessException) {
+            Range(requestedFps, requestedFps)
+        }
+    }
+
+    private fun createCaptureSession(camera: CameraDevice) {
+        try {
+            @Suppress("DEPRECATION")
+            camera.createCaptureSession(outputSurfaces, object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(session: CameraCaptureSession) {
+                    captureSession = session
+                    applyRepeatingRequest()
+                }
+
+                override fun onConfigureFailed(session: CameraCaptureSession) {
+                    // Session config failed
+                }
+            }, handler)
+        } catch (_: CameraAccessException) {
+            // ignore
+        }
+    }
+
+    fun toggleAeAfLock(): Boolean {
+        isAeAfLocked = !isAeAfLocked
+        applyRepeatingRequest()
+        return isAeAfLocked
+    }
+
+    fun applyRemoteControl(param: String, value: Double) {
+        when (param) {
+            "zoom" -> {
+                remoteZoomRatio = value.toFloat().coerceIn(1.0f, 5.0f)
+                applyRepeatingRequest()
+            }
+            "ev" -> {
+                remoteEvSteps = (value * 3.0).toInt().coerceIn(-12, 12)
+                applyRepeatingRequest()
+            }
+        }
+    }
+
+    private fun applyRepeatingRequest() {
+        val camera = cameraDevice ?: return
+        val session = captureSession ?: return
+        try {
+            val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                outputSurfaces.forEach { addTarget(it) }
+                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, lockedRange)
+                set(CaptureRequest.CONTROL_AE_LOCK, isAeAfLocked)
+                set(CaptureRequest.CONTROL_AWB_LOCK, isAeAfLocked)
+                set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, remoteEvSteps)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    set(CaptureRequest.CONTROL_ZOOM_RATIO, remoteZoomRatio)
+                }
+                set(
+                    CaptureRequest.CONTROL_AF_MODE,
+                    if (isAeAfLocked) CaptureRequest.CONTROL_AF_MODE_OFF
+                    else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                )
+            }
+            session.setRepeatingRequest(builder.build(), captureCallback, handler)
+        } catch (_: CameraAccessException) {
+            // ignore
+        }
+    }
+
+    private val captureCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            result: TotalCaptureResult
+        ) {
+            val now = System.nanoTime()
+            val prev = lastFrameNs.getAndSet(now)
+            val expectedNs = 1_000_000_000.0 / targetFps.toDouble()
+            if (prev > 0L && (now - prev) > expectedNs * 1.55) {
+                droppedFramesWindow.incrementAndGet()
+            }
+            val count = frameCountWindow.incrementAndGet()
+            val elapsedNs = now - windowStartNs.get()
+            if (elapsedNs >= 1_000_000_000L && count > 0) {
+                val secs = elapsedNs / 1_000_000_000.0
+                lastFpsAvg = (count / secs).coerceIn(0.0, 240.0)
+                val drops = droppedFramesWindow.getAndSet(0)
+                lastFpsDropPct = (drops * 100.0 / (count + drops)).coerceIn(0.0, 100.0)
+                frameCountWindow.set(0)
+                windowStartNs.set(now)
+            }
+        }
+    }
+
+    fun readFpsStats(): CaptureFpsStats {
+        return CaptureFpsStats(
+            fpsAvg = lastFpsAvg,
+            fpsDropPct = lastFpsDropPct,
+            lockedAeAf = isAeAfLocked
+        )
+    }
+
+    fun stop() {
+        runCatching { captureSession?.stopRepeating() }
+        runCatching { captureSession?.close() }
+        captureSession = null
+        runCatching { cameraDevice?.close() }
+        cameraDevice = null
+        thread?.quitSafely()
+        thread = null
+        handler = null
+    }
+}

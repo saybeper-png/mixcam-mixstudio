@@ -1,0 +1,94 @@
+# MediaMTX configuration for MixCam + MixStudio v1.5 (Stage 0/1 LAN Profile)
+# Supports SRT ingest (8890/udp), RTSP, RTMP, WebRTC/WHEP, HLS (fMP4), and crash-safe fMP4 recording.
+# SECURITY: Replace dev passwords with SHA256/Argon2 hashes before production / real matches!
+#   See docs/architecture/ADR-002-tls-and-lan-auth.md
+
+logLevel: info
+logDestinations: [stdout]
+
+api: yes
+apiAddress: :9997
+
+metrics: no
+
+authMethod: internal
+authInternalUsers:
+  # Control-plane API user (container network / loopback only)
+  - user: mixcam-api
+    pass: dev-mediamtx-api-pass
+    ips: ['127.0.0.1', '172.16.0.0/12', '192.168.0.0/16', '10.0.0.0/8']
+    permissions:
+      - action: api
+
+  # Authenticated camera publishers (use streamid=publish:cam1:publisher:dev-publish-pass)
+  - user: publisher
+    pass: dev-publish-pass
+    ips: ['127.0.0.1', '172.16.0.0/12', '192.168.0.0/16', '10.0.0.0/8']
+    permissions:
+      - action: publish
+        path: ~^(cam[1-9]|pgm)$
+
+  # LAN viewers (WHEP / RTSP / HLS read-only; no publish, no API)
+  - user: any
+    pass: ""
+    ips: ['127.0.0.1', '172.16.0.0/12', '192.168.0.0/16', '10.0.0.0/8']
+    permissions:
+      - action: read
+        path: ~^(cam[1-9]|pgm)$
+      - action: playback
+        path: ~^(cam[1-9]|pgm)$
+
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [udp, tcp]
+
+rtmp: yes
+rtmpAddress: :1935
+
+hls: yes
+hlsAddress: :8888
+hlsVariant: fmp4
+hlsSegmentCount: 7
+hlsSegmentDuration: 1s
+hlsPartDuration: 200ms
+hlsAllowOrigin: 'http://localhost:8080'
+
+webrtc: yes
+webrtcAddress: :8889
+webrtcAllowOrigin: 'http://localhost:8080'
+webrtcLocalUDPAddress: :8189
+webrtcIPsFromInterfaces: yes
+
+srt: yes
+srtAddress: :8890
+
+# Global crash-safe fMP4 recording defaults (enable per-path or via API during match)
+record: no
+recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f
+recordFormat: fmp4
+recordPartDuration: 1s
+recordSegmentDuration: 10m
+recordDeleteAfter: 30d
+
+# Explicit camera & program paths (no open `all_others: source: publisher`)
+paths:
+  cam1:
+    source: publisher
+  cam2:
+    source: publisher
+  cam3:
+    source: publisher
+  cam4:
+    source: publisher
+  cam5:
+    source: publisher
+  cam6:
+    source: publisher
+  cam7:
+    source: publisher
+  cam8:
+    source: publisher
+  cam9:
+    source: publisher
+  pgm:
+    source: publisher

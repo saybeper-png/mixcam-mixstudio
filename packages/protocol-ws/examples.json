@@ -1,0 +1,217 @@
+[
+  {
+    "id": "11111111-1111-4111-8111-111111111101",
+    "type": "camera.register",
+    "ts_ms": 1798031200000,
+    "token": "dev-secret-token",
+    "payload": {
+      "device_id": "iphone16pro-01",
+      "label": "КАМ 2 · Центр",
+      "slot": 2,
+      "tier": "tier1",
+      "os": "iOS 18.2",
+      "caps": [
+        "cfr60",
+        "hevc",
+        "oled_tally",
+        "dockkit"
+      ],
+      "srt_path": "cam2",
+      "battery_temp_only": false
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111102",
+    "type": "tally.set",
+    "ts_ms": 1798031205000,
+    "token": "dev-secret-token",
+    "payload": {
+      "slot": 2,
+      "state": "PGM",
+      "lock_oled": true
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111103",
+    "type": "recording.start",
+    "ts_ms": 1798031210000,
+    "token": "dev-secret-token",
+    "payload": {
+      "match_id": "futsal_m24_20261223",
+      "targets": [
+        "cam1",
+        "cam2",
+        "cam3",
+        "cam4",
+        "pgm"
+      ],
+      "tc_start": "00:00:00:00",
+      "profile": "wifi_10mbps_1080p60",
+      "consent_verified": true
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111104",
+    "type": "recording.stop",
+    "ts_ms": 1798034810000,
+    "token": "dev-secret-token",
+    "payload": {
+      "match_id": "futsal_m24_20261223",
+      "finalize": true
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111105",
+    "type": "scene.switch",
+    "ts_ms": 1798031230000,
+    "token": "dev-secret-token",
+    "payload": {
+      "scene_id": "cam2_main",
+      "transition": "MIX",
+      "dur_ms": 500
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111106",
+    "type": "replay.trigger",
+    "ts_ms": 1798031245120,
+    "token": "dev-secret-token",
+    "payload": {
+      "slot": 2,
+      "window_sec": 12,
+      "aspect": "16:9",
+      "tag": "GOAL",
+      "auto_export_clip": true
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111110",
+    "type": "replay.ready",
+    "ts_ms": 1798031245890,
+    "token": "",
+    "payload": {
+      "reply_to": "11111111-1111-4111-8111-111111111106",
+      "status": "ok",
+      "clip_id": "futsal_m24_20261223_goal_1244_cam2",
+      "duration_ms": 12000,
+      "latency_ms": 770,
+      "aspect": "16:9",
+      "tag": "GOAL",
+      "simulated": true
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111107",
+    "type": "score.update",
+    "ts_ms": 1798031246000,
+    "token": "dev-secret-token",
+    "payload": {
+      "home_name": "МИКА",
+      "away_name": "АРСЕНАЛ",
+      "home": 3,
+      "away": 2,
+      "home_fouls": 2,
+      "away_fouls": 3,
+      "period": 2,
+      "clock": "12:44",
+      "clock_sec": 764,
+      "clock_running": true,
+      "source": "manual",
+      "conf": 1.0
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111108",
+    "type": "telemetry.report",
+    "ts_ms": 1798031250000,
+    "token": "dev-secret-token",
+    "payload": {
+      "slot": 2,
+      "fps_avg": 59.98,
+      "fps_drop": 0.04,
+      "temp_c": 36.4,
+      "bat_pct": 84,
+      "rtt_ms": 12.5,
+      "ntp_off_ms": 3.2,
+      "temp_source": "thermal_state",
+      "thermal_state": "nominal"
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111109",
+    "type": "failover.promote",
+    "ts_ms": 1798031900000,
+    "token": "",
+    "payload": {
+      "failed_slot": 3,
+      "promoted_slot": 1,
+      "reason": "heartbeat_timeout_3s",
+      "at_tc": "00:11:40:12",
+      "auto": true
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "type": "event.mark",
+    "ts_ms": 1798031910000,
+    "token": "dev-secret-token",
+    "payload": {
+      "match_id": "futsal_m24_20261223",
+      "tag": "FOUL",
+      "slot": 1,
+      "clock": "13:05",
+      "clock_sec": 785,
+      "period": 2,
+      "note": "Командный фол у штрафной",
+      "consent_verified": true,
+      "public_export_allowed": false,
+      "source": "manual"
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111112",
+    "type": "ack",
+    "ts_ms": 1798031910050,
+    "token": "",
+    "payload": {
+      "reply_to": "11111111-1111-4111-8111-111111111111",
+      "status": "ok"
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111113",
+    "type": "error",
+    "ts_ms": 1798031911000,
+    "token": "",
+    "payload": {
+      "reply_to": "11111111-1111-4111-8111-111111111199",
+      "code": 4001,
+      "name": "AUTH_INVALID_TOKEN",
+      "detail": "Invalid or expired session token",
+      "severity": "error"
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111114",
+    "type": "camera.control",
+    "ts_ms": 1798031912000,
+    "token": "eyJhbGciOiJIUzI1NiJ9.example",
+    "payload": {
+      "slot": 1,
+      "param": "zoom",
+      "value": 2.4
+    }
+  },
+  {
+    "id": "11111111-1111-4111-8111-111111111115",
+    "type": "camera.cue",
+    "ts_ms": 1798031913000,
+    "token": "eyJhbGciOiJIUzI1NiJ9.example",
+    "payload": {
+      "slot": 2,
+      "text": "На мяч",
+      "severity": "info",
+      "duration_ms": 4000
+    }
+  }
+]

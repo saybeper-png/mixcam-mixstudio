@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+  <title>MixStudio — HTML5 Scoreboard Overlay (1920×1080)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1920px;
+      height: 1080px;
+      background: transparent;
+      overflow: hidden;
+      font-family: "Inter", "Segoe UI", "DejaVu Sans", Arial, sans-serif;
+    }
+
+    .scorebug {
+      position: absolute;
+      top: 42px;
+      left: 56px;
+      display: flex;
+      align-items: stretch;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 12px 28px rgba(2, 6, 23, 0.45);
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+    }
+    .brand {
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: 0.08em;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      text-transform: uppercase;
+    }
+    .team {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 18px;
+      color: #f8fafc;
+    }
+    .team-name {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      min-width: 112px;
+    }
+    .team-name.right { text-align: right; }
+    .fouls {
+      font-size: 12px;
+      font-weight: 700;
+      color: #cbd5e1;
+      background: rgba(255, 255, 255, 0.08);
+      padding: 3px 7px;
+      border-radius: 5px;
+      letter-spacing: 0.03em;
+    }
+    .fouls.warn { background: #dc2626; color: #ffffff; }
+    .score-box {
+      display: flex;
+      align-items: center;
+      background: #0f172a;
+      color: #ffffff;
+      font-size: 32px;
+      font-weight: 800;
+      padding: 0 18px;
+      gap: 10px;
+      border-left: 1px solid rgba(148, 163, 184, 0.2);
+      border-right: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .score-sep { color: #64748b; font-weight: 400; }
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 18px;
+      background: rgba(30, 41, 59, 0.95);
+      color: #f1f5f9;
+    }
+    .period {
+      font-size: 15px;
+      font-weight: 700;
+      color: #38bdf8;
+      text-transform: uppercase;
+    }
+    .clock {
+      font-size: 26px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      min-width: 78px;
+      text-align: center;
+    }
+
+    .status-pill {
+      position: absolute;
+      bottom: 24px;
+      right: 36px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.78);
+      color: #cbd5e1;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+    }
+    .status-pill.live { color: #4ade80; border-color: rgba(74, 222, 128, 0.45); }
+    .status-pill.demo { color: #fbbf24; border-color: rgba(251, 191, 36, 0.45); }
+    .status-pill.err { color: #fca5a5; border-color: rgba(248, 113, 113, 0.65); }
+    .status-pill.hidden { display: none; }
+
+    .toast {
+      position: absolute;
+      top: 124px;
+      left: 56px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 22px;
+      border-radius: 10px;
+      background: linear-gradient(90deg, #ea580c, #f97316);
+      color: #ffffff;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      box-shadow: 0 10px 26px rgba(234, 88, 12, 0.45);
+      opacity: 0;
+      transform: translateY(-10px);
+      transition: opacity 0.28s ease, transform 0.28s ease;
+      pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast-sub {
+      font-size: 14px;
+      font-weight: 600;
+      opacity: 0.92;
+      background: rgba(15, 23, 42, 0.24);
+      padding: 4px 10px;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="scorebug" id="scorebug">
+    <div class="brand">LIVE</div>
+    <div class="team">
+      <span class="team-name" id="homeName">МИКА</span>
+      <span class="fouls" id="homeFouls">ФОЛ 0</span>
+    </div>
+    <div class="score-box">
+      <span id="homeScore">0</span>
+      <span class="score-sep">:</span>
+      <span id="awayScore">0</span>
+    </div>
+    <div class="team">
+      <span class="fouls" id="awayFouls">ФОЛ 0</span>
+      <span class="team-name right" id="awayName">ГОСТИ</span>
+    </div>
+    <div class="meta">
+      <span class="period" id="periodLabel">1Т</span>
+      <span class="clock" id="clockLabel">00:00</span>
+    </div>
+  </div>
+
+  <div class="toast" id="toast">
+    <span id="toastTitle">ГОЛ + ПОВТОР</span>
+    <span class="toast-sub" id="toastSub">КАМ 2 · 12 сек</span>
+  </div>
+
+  <div class="status-pill demo" id="statusPill">CONNECTING...</div>
+
+  <script>
+  (() => {
+    "use strict";
+
+    const params = new URLSearchParams(window.location.search);
+    const DEFAULT_SB_WS = (window.location.protocol === "http:" || window.location.protocol === "https:")
+      ? `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws/v1`
+      : "ws://localhost:8080/ws/v1";
+    const WS_URL = params.get("ws") || DEFAULT_SB_WS;
+    // Pass read-only viewer token via ?token=<viewer_token_or_jwt> in OBS Browser Source.
+    // Never hardcode credentials in overlay source code!
+    const TOKEN = params.get("token") || "";
+    const DEMO_ALLOWED = params.get("demo") === "1" || window.location.protocol === "file:";
+    const CLEAN_OUTPUT = params.get("clean") === "1";
+
+    const statusPill = document.getElementById("statusPill");
+    if (CLEAN_OUTPUT) statusPill.classList.add("hidden");
+
+    const toastEl = document.getElementById("toast");
+    let toastTimer = null;
+    let demoStarted = false;
+    let wsConnected = false;
+    let authRejected = false;
+    let reconnectDelayMs = 1500;
+    let clockSec = 0;
+    let clockRunning = false;
+
+    const TAG_LABELS = {
+      GOAL: "ГОЛ · ПОВТОР",
+      SAVE: "СЕЙВ · ПОВТОР",
+      FOUL: "ФОЛ · ПОВТОР",
+      TIMEOUT: "ТАЙМ-АУТ",
+      HIGHLIGHT: "МОМЕНТ · ПОВТОР"
+    };
+
+    function fmtClock(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+    }
+
+    function setStatus(text, cls) {
+      if (CLEAN_OUTPUT) return;
+      statusPill.textContent = text;
+      statusPill.className = `status-pill ${cls}`;
+    }
+
+    function applyScore(p) {
+      if (!p) return;
+      // Ignore unconfirmed low-confidence OCR updates on live broadcast overlay!
+      if (p.pending_confirmation === true) return;
+
+      if (typeof p.home_name === "string" && p.home_name) {
+        document.getElementById("homeName").textContent = p.home_name;
+      }
+      if (typeof p.away_name === "string" && p.away_name) {
+        document.getElementById("awayName").textContent = p.away_name;
+      }
+      if (typeof p.home === "number") document.getElementById("homeScore").textContent = String(p.home);
+      if (typeof p.away === "number") document.getElementById("awayScore").textContent = String(p.away);
+      if (typeof p.period === "number") document.getElementById("periodLabel").textContent = `${p.period}Т`;
+
+      if (typeof p.clock_sec === "number") {
+        clockSec = p.clock_sec;
+        document.getElementById("clockLabel").textContent = fmtClock(clockSec);
+      } else if (typeof p.clock === "string" && /^\d{2,3}:[0-5]\d$/.test(p.clock)) {
+        const [m, s] = p.clock.split(":").map(Number);
+        clockSec = m * 60 + s;
+        document.getElementById("clockLabel").textContent = p.clock;
+      }
+      if (typeof p.clock_running === "boolean") {
+        clockRunning = p.clock_running;
+      }
+
+      const hf = document.getElementById("homeFouls");
+      const af = document.getElementById("awayFouls");
+      if (typeof p.home_fouls === "number") {
+        hf.textContent = `ФОЛ ${p.home_fouls}`;
+        hf.classList.toggle("warn", p.home_fouls >= 5);
+      }
+      if (typeof p.away_fouls === "number") {
+        af.textContent = `ФОЛ ${p.away_fouls}`;
+        af.classList.toggle("warn", p.away_fouls >= 5);
+      }
+    }
+
+    function showToast(title, sub) {
+      document.getElementById("toastTitle").textContent = title;
+      document.getElementById("toastSub").textContent = sub;
+      toastEl.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove("show"), 4500);
+    }
+
+    function startDemoFallback() {
+      if (demoStarted || wsConnected || !DEMO_ALLOWED) return;
+      demoStarted = true;
+      setStatus("DEMO (?demo=1)", "demo");
+      applyScore({
+        home_name: "МИКА",
+        away_name: "АРСЕНАЛ",
+        home: 3,
+        away: 2,
+        home_fouls: 2,
+        away_fouls: 3,
+        period: 2,
+        clock: "12:44",
+        clock_sec: 764,
+        clock_running: true
+      });
+    }
+
+    // Smooth real-time match clock tick synchronized with `clock_running`
+    setInterval(() => {
+      if (clockRunning) {
+        clockSec += 1;
+        document.getElementById("clockLabel").textContent = fmtClock(clockSec);
+      }
+    }, 1000);
+
+    function buildWsUrl() {
+      if (!TOKEN || WS_URL.includes("token=")) return WS_URL;
+      return `${WS_URL}${WS_URL.includes("?") ? "&" : "?"}token=${encodeURIComponent(TOKEN)}`;
+    }
+
+    function connect() {
+      if (authRejected) return;
+      if (!TOKEN && !DEMO_ALLOWED) {
+        setStatus("TOKEN REQUIRED (?token=...)", "err");
+        return;
+      }
+
+      let ws;
+      try {
+        ws = new WebSocket(buildWsUrl());
+      } catch (_) {
+        startDemoFallback();
+        setTimeout(connect, reconnectDelayMs);
+        return;
+      }
+
+      ws.onopen = () => {
+        wsConnected = true;
+        reconnectDelayMs = 1500;
+        setStatus("WS LIVE", "live");
+      };
+
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === "error" && msg.payload && msg.payload.code === 4001) {
+            authRejected = true;
+            setStatus("AUTH 4001 — INVALID TOKEN", "err");
+            return;
+          }
+          if (msg.type === "score.update") applyScore(msg.payload);
+          if (msg.type === "replay.trigger") {
+            const p = msg.payload || {};
+            const title = TAG_LABELS[p.tag] || "ПОВТОР";
+            const sub = `КАМ ${p.slot || 1} · ${p.window_sec || 10} сек`;
+            showToast(title, sub);
+          }
+          if (msg.type === "failover.promote") {
+            const p = msg.payload || {};
+            showToast("РЕЗЕРВНАЯ КАМЕРА", `Переключено на КАМ ${p.promoted_slot || 1}`);
+          }
+        } catch (_) {}
+      };
+
+      ws.onerror = () => {
+        if (!wsConnected && DEMO_ALLOWED) startDemoFallback();
+      };
+
+      ws.onclose = (ev) => {
+        wsConnected = false;
+        if (ev.code === 4001 || authRejected) {
+          authRejected = true;
+          setStatus("AUTH 4001 — CHECK ?token=", "err");
+          return;
+        }
+        if (DEMO_ALLOWED) {
+          startDemoFallback();
+        } else {
+          setStatus("OFFLINE · RECONNECTING...", "demo");
+        }
+        setTimeout(connect, reconnectDelayMs);
+        reconnectDelayMs = Math.min(15000, Math.round(reconnectDelayMs * 1.5));
+      };
+    }
+
+    connect();
+    if (DEMO_ALLOWED) {
+      setTimeout(() => { if (!wsConnected) startDemoFallback(); }, 1200);
+    }
+  })();
+  </script>
+</body>
+</html>

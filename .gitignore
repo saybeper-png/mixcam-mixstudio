@@ -1,0 +1,39 @@
+# Python & Control Plane
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+services/control-plane/data/
+data/
+.env
+*.pem
+*.key
+*.crt
+
+# Node / Web
+node_modules/
+apps/mixstudio-web/dist/
+.pnpm-store/
+
+# Android
+apps/mixcam-android/.gradle/
+apps/mixcam-android/app/build/
+apps/mixcam-android/build/
+*.apk
+*.aab
+local.properties
+
+# iOS / macOS
+apps/mixcam-ios/.build/
+apps/mixcam-ios/build/
+apps/mixcam-ios/MixCam.xcodeproj/
+*.ipa
+.DS_Store
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db

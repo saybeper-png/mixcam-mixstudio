@@ -1,0 +1,81 @@
+[
+  {
+    "desc": "Missing required envelope field 'token'",
+    "message": {
+      "id": "bad-1",
+      "type": "tally.set",
+      "ts_ms": 1798031205000,
+      "payload": { "slot": 1, "state": "PGM" }
+    }
+  },
+  {
+    "desc": "Unknown message type",
+    "message": {
+      "id": "bad-2",
+      "type": "camera.selfdestruct",
+      "ts_ms": 1798031205000,
+      "token": "",
+      "payload": {}
+    }
+  },
+  {
+    "desc": "Slot out of range (99)",
+    "message": {
+      "id": "bad-3",
+      "type": "tally.set",
+      "ts_ms": 1798031205000,
+      "token": "x",
+      "payload": { "slot": 99, "state": "PGM" }
+    }
+  },
+  {
+    "desc": "Negative score",
+    "message": {
+      "id": "bad-4",
+      "type": "score.update",
+      "ts_ms": 1798031205000,
+      "token": "x",
+      "payload": { "home": -1, "away": 0 }
+    }
+  },
+  {
+    "desc": "Unexpected extra field on score.update",
+    "message": {
+      "id": "bad-5",
+      "type": "score.update",
+      "ts_ms": 1798031205000,
+      "token": "x",
+      "payload": { "home": 1, "away": 0, "__proto__": "x", "evil": true }
+    }
+  },
+  {
+    "desc": "Invalid replay.ready missing clip_id",
+    "message": {
+      "id": "bad-6",
+      "type": "replay.ready",
+      "ts_ms": 1798031205000,
+      "token": "",
+      "payload": { "reply_to": "abc", "status": "ok", "duration_ms": 1000 }
+    }
+  },
+  {
+    "desc": "Invalid error code below 4000",
+    "message": {
+      "id": "bad-7",
+      "type": "error",
+      "ts_ms": 1798031205000,
+      "token": "",
+      "payload": { "code": 200, "name": "NOT_AN_ERROR" }
+    }
+  },
+  {
+    "desc": "Invalid clock format",
+    "message": {
+      "id": "bad-8",
+      "type": "score.update",
+      "ts_ms": 1798031205000,
+      "token": "x",
+      "payload": { "home": 1, "away": 0, "clock": "99:99" }
+    }
+  }
+]

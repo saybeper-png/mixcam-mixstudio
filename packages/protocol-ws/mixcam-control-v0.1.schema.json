@@ -1,0 +1,882 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mixcam.local/schemas/mixcam-control-v0.1.schema.json",
+  "title": "MixCam Control Protocol v0.1",
+  "description": "Canonical WebSocket JSON envelope and command/event payload schema for MixCam + MixStudio v1.5 (Stage 0/1). Covers all 13 message types including replay.ready, event.mark, ack, and error.",
+  "type": "object",
+  "required": [
+    "id",
+    "type",
+    "ts_ms",
+    "token",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "UUIDv4 message identifier for idempotency and reply_to correlation"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "camera.register",
+        "tally.set",
+        "recording.start",
+        "recording.stop",
+        "scene.switch",
+        "replay.trigger",
+        "replay.ready",
+        "score.update",
+        "telemetry.report",
+        "failover.promote",
+        "event.mark",
+        "camera.control",
+        "camera.cue",
+        "ack",
+        "error"
+      ]
+    },
+    "ts_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Unix epoch timestamp in milliseconds (UTC / local NTP)"
+    },
+    "token": {
+      "type": "string",
+      "description": "Session JWT or shared LAN token (empty string on server broadcasts)"
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "camera.register"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "device_id",
+              "label",
+              "slot",
+              "tier",
+              "os"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "device_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "slot": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "tier": {
+                "type": "string",
+                "enum": [
+                  "tier1",
+                  "tier2",
+                  "unverified"
+                ]
+              },
+              "os": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "caps": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "srt_path": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "battery_temp_only": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "tally.set"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "slot",
+              "state"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "slot": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "OFF",
+                  "PVW",
+                  "PGM"
+                ]
+              },
+              "lock_oled": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "recording.start"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "match_id",
+              "targets",
+              "tc_start"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "match_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "targets": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "tc_start": {
+                "type": "string",
+                "pattern": "^[0-9]{2}:[0-5][0-9]:[0-5][0-9]:[0-9]{2}$"
+              },
+              "profile": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "consent_verified": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "recording.stop"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "match_id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "match_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "finalize": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "scene.switch"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "scene_id",
+              "transition"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "scene_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "transition": {
+                "type": "string",
+                "enum": [
+                  "CUT",
+                  "MIX",
+                  "STINGER"
+                ]
+              },
+              "dur_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5000
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "replay.trigger"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "slot",
+              "window_sec",
+              "tag"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "slot": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "window_sec": {
+                "type": "integer",
+                "minimum": 3,
+                "maximum": 30,
+                "description": "Replay window seconds (recommended 5-30s, minimum 3s allowed)"
+              },
+              "aspect": {
+                "type": "string",
+                "enum": [
+                  "16:9",
+                  "9:16"
+                ]
+              },
+              "tag": {
+                "type": "string",
+                "enum": [
+                  "GOAL",
+                  "SAVE",
+                  "FOUL",
+                  "TIMEOUT",
+                  "HIGHLIGHT"
+                ]
+              },
+              "auto_export_clip": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "replay.ready"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "reply_to",
+              "status",
+              "clip_id",
+              "duration_ms"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "reply_to": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "queued",
+                  "error"
+                ]
+              },
+              "clip_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "latency_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "aspect": {
+                "type": "string",
+                "enum": [
+                  "16:9",
+                  "9:16"
+                ]
+              },
+              "tag": {
+                "type": "string",
+                "enum": [
+                  "GOAL",
+                  "SAVE",
+                  "FOUL",
+                  "TIMEOUT",
+                  "HIGHLIGHT"
+                ]
+              },
+              "simulated": {
+                "type": "boolean",
+                "description": "True when replay worker is not attached and clip metadata is a placeholder"
+              },
+              "export_url": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "score.update"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "home",
+              "away"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "home_name": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "away_name": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "home": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 999
+              },
+              "away": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 999
+              },
+              "home_fouls": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99
+              },
+              "away_fouls": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99
+              },
+              "period": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              },
+              "clock": {
+                "type": "string",
+                "pattern": "^[0-9]{2,3}:[0-5][0-9]$"
+              },
+              "clock_sec": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 36000
+              },
+              "clock_running": {
+                "type": "boolean"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "manual",
+                  "ocr",
+                  "sheets"
+                ]
+              },
+              "conf": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "pending_confirmation": {
+                "type": "boolean"
+              },
+              "confirmed": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "telemetry.report"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "slot",
+              "fps_avg",
+              "temp_c",
+              "bat_pct"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "slot": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "fps_avg": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 240
+              },
+              "fps_drop": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "temp_c": {
+                "type": "number",
+                "minimum": -20,
+                "maximum": 120
+              },
+              "bat_pct": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "rtt_ms": {
+                "type": "number",
+                "minimum": 0
+              },
+              "ntp_off_ms": {
+                "type": "number"
+              },
+              "temp_source": {
+                "type": "string",
+                "enum": [
+                  "soc",
+                  "battery",
+                  "thermal_state",
+                  "pyrometer",
+                  "simulated"
+                ]
+              },
+              "thermal_state": {
+                "type": "string",
+                "enum": [
+                  "nominal",
+                  "fair",
+                  "serious",
+                  "critical",
+                  "unknown"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "failover.promote"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "failed_slot",
+              "promoted_slot",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "failed_slot": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "promoted_slot": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "at_tc": {
+                "type": "string",
+                "pattern": "^[0-9]{2}:[0-5][0-9]:[0-5][0-9]:[0-9]{2}$"
+              },
+              "auto": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "event.mark"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "match_id",
+              "tag",
+              "slot"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "match_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "tag": {
+                "type": "string",
+                "enum": [
+                  "GOAL",
+                  "SAVE",
+                  "FOUL",
+                  "TIMEOUT",
+                  "HIGHLIGHT",
+                  "SUB",
+                  "CARD",
+                  "START",
+                  "END"
+                ]
+              },
+              "slot": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "clock": {
+                "type": "string",
+                "pattern": "^[0-9]{2,3}:[0-5][0-9]$"
+              },
+              "clock_sec": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 36000
+              },
+              "period": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 280
+              },
+              "consent_verified": {
+                "type": "boolean"
+              },
+              "public_export_allowed": {
+                "type": "boolean"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "manual",
+                  "ocr",
+                  "cv"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ack"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "reply_to",
+              "status"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "reply_to": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "accepted",
+                  "duplicate",
+                  "pending_confirmation"
+                ]
+              },
+              "detail": {
+                "type": "string"
+              },
+              "data": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "error"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "code",
+              "name"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "reply_to": {
+                "type": "string"
+              },
+              "code": {
+                "type": "integer",
+                "minimum": 4000,
+                "maximum": 5999
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "detail": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "warn",
+                  "error"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "camera.control"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "slot",
+              "param",
+              "value"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "slot": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "param": {
+                "type": "string",
+                "enum": [
+                  "zoom",
+                  "focus",
+                  "iso",
+                  "ev",
+                  "wb",
+                  "ptz_pan",
+                  "ptz_tilt"
+                ]
+              },
+              "value": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "camera.cue"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "slot",
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "slot": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warn",
+                  "urgent"
+                ]
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": 500,
+                "maximum": 15000
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
