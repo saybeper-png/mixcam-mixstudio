@@ -23,6 +23,7 @@ import {
   type ControlBinding,
 } from "./services/hardwareControlMap";
 import { WhepStreamManager } from "./services/whepClient";
+import { attachWebMidi } from "./services/webMidi";
 import { buildWsUrlWithToken, defaultWsUrl, makeUuid, redactEnvelopeForLog } from "./services/wsClient";
 import type {
   CameraSlotState,
@@ -157,6 +158,57 @@ export function App() {
   const [consentInfo, setConsentInfo] = useState({ verified: false, active: 0, total: 0 });
 
   const [whepEnabled, setWhepEnabled] = useState(false);
+
+  const midiHandlersRef = useRef({
+    onSelectPvw: (_slot: number) => {},
+    onTransition: (_mode: "CUT" | "MIX") => {},
+    onGoalReplay: () => {},
+    onToggleRec: () => {},
+    onMixerGain: (_idx: number, _gain: number) => {},
+  });
+  midiHandlersRef.current = {
+    onSelectPvw: (slot) => {
+      const cam = cams.find((c) => c.id === slot);
+      if (!cam || cam.offline) return;
+      setPvwSlot(slot);
+      setLastHotkey(`MIDI → PVW КАМ ${slot}`);
+    },
+    onTransition: (mode) => {
+      const cam = cams.find((c) => c.id === pvwSlot);
+      if (!cam || cam.offline) return;
+      const oldPgm = pgmSlot;
+      const newPgm = pvwSlot;
+      const nextPvw = oldPgm === newPgm ? (newPgm % 4) + 1 : oldPgm;
+      setPgmSlot(newPgm);
+      setPvwSlot(nextPvw);
+      setLastHotkey(`MIDI → ${mode} (PGM КАМ ${newPgm})`);
+      emitWS("scene.switch", { scene_id: `cam${newPgm}_main`, transition: mode, dur_ms: mode === "MIX" ? 500 : 0 }, "scene");
+    },
+    onGoalReplay: () => {
+      setLastHotkey("MIDI → GOAL REPLAY");
+      emitWS("replay.trigger", { slot: pgmSlot, window_sec: 12, aspect: "16:9", tag: "GOAL" }, "replay");
+    },
+    onToggleRec: () => {
+      setRecording((r) => !r);
+      setLastHotkey("MIDI → REC");
+    },
+    onMixerGain: (idx, gain) => {
+      setMixer((prev) => prev.map((ch, i) => (i === idx ? { ...ch, gain } : ch)));
+    },
+  };
+
+  useEffect(() => {
+    return attachWebMidi({
+      onSelectPvw: (s) => midiHandlersRef.current.onSelectPvw(s),
+      onTransition: (m) => midiHandlersRef.current.onTransition(m),
+      onGoalReplay: () => midiHandlersRef.current.onGoalReplay(),
+      onToggleRec: () => midiHandlersRef.current.onToggleRec(),
+      onMixerGain: (i, g) => midiHandlersRef.current.onMixerGain(i, g),
+      onDeviceStatus: (names) => {
+        if (names.length > 0) setLastHotkey(`MIDI: ${names[0]}`);
+      },
+    });
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

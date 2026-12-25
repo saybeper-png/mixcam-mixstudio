@@ -1,5 +1,32 @@
 import AVFoundation
+import CoreMotion
 import SwiftUI
+
+@MainActor
+final class HorizonMonitor: ObservableObject {
+    @Published var rollDeg: Double = 0.0
+    private let motion = CMMotionManager()
+
+    func start() {
+        guard motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive else { return }
+        motion.deviceMotionUpdateInterval = 0.1
+        motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
+            guard let g = data?.gravity else { return }
+            let deg = atan2(g.x, -g.y) * 180.0 / .pi
+            // Normalize to [-90..90] around landscape/portrait axis
+            let normalized = abs(deg) > 90 ? (deg > 0 ? deg - 180 : deg + 180) : deg
+            Task { @MainActor in
+                self?.rollDeg = normalized
+            }
+        }
+    }
+
+    func stop() {
+        if motion.isDeviceMotionActive {
+            motion.stopDeviceMotionUpdates()
+        }
+    }
+}
 
 struct CameraPreviewLayer: UIViewRepresentable {
     let session: AVCaptureSession
@@ -25,6 +52,7 @@ struct ContentView: View {
     @State private var showConnectSheet = false
     @State private var showQrScanner = false
     @State private var showGridGuides = false
+    @StateObject private var horizon = HorizonMonitor()
     @State private var burnInOffset = CGSize.zero
     @AppStorage("mixcam_srt_port") private var srtPort: Int = 8890
     @AppStorage("mixcam_srt_passphrase") private var srtPassphrase: String = "dev-publish-pass"
@@ -85,17 +113,43 @@ struct ContentView: View {
 
                 if showGridGuides {
                     GeometryReader { geo in
+                        let w = geo.size.width
+                        let h = geo.size.height
+                        let levelOk = abs(horizon.rollDeg) <= 1.5
                         Path { p in
-                            let w = geo.size.width
-                            let h = geo.size.height
                             p.move(to: CGPoint(x: w / 3, y: 0)); p.addLine(to: CGPoint(x: w / 3, y: h))
                             p.move(to: CGPoint(x: 2 * w / 3, y: 0)); p.addLine(to: CGPoint(x: 2 * w / 3, y: h))
                             p.move(to: CGPoint(x: 0, y: h / 3)); p.addLine(to: CGPoint(x: w, y: h / 3))
                             p.move(to: CGPoint(x: 0, y: 2 * h / 3)); p.addLine(to: CGPoint(x: w, y: 2 * h / 3))
                         }
                         .stroke(.yellow.opacity(0.45), lineWidth: 1)
+
+                        // 90% Safe Action margin
+                        Rectangle()
+                            .stroke(.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                            .frame(width: w * 0.9, height: h * 0.9)
+                            .position(x: w / 2, y: h / 2)
+
+                        // Live Gyroscope Horizon Level
+                        ZStack {
+                            Capsule()
+                                .fill(levelOk ? Color.green : Color.orange)
+                                .frame(width: 92, height: 3)
+                                .rotationEffect(.degrees(-horizon.rollDeg))
+                            Text(String(format: "%.1f°", horizon.rollDeg))
+                                .font(.caption2.monospaced().bold())
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.black.opacity(0.65))
+                                .foregroundStyle(levelOk ? .green : .orange)
+                                .clipShape(Capsule())
+                                .offset(y: 16)
+                        }
+                        .position(x: w / 2, y: h / 2)
                     }
                     .allowsHitTesting(false)
+                    .onAppear { horizon.start() }
+                    .onDisappear { horizon.stop() }
                 }
 
                 VStack {

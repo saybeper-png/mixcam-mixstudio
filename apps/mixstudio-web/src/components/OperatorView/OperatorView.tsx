@@ -468,6 +468,34 @@ export function OperatorView(props: OperatorViewProps) {
           {logoRotation ? "РОТ. ЛОГО" : "ЛОГО ×3"}
         </button>
         <div className="op-wing-divider" />
+        <div className="op-wing-title">СЦЕНЫ</div>
+        {(
+          [
+            { id: "game", label: "1 · Игра", split: false, clean: false, layers: { scoreboard: true, logo: true, pip: false, lower_third: false } },
+            { id: "split", label: "2 · 50/50", split: true, clean: false, layers: { scoreboard: true, logo: true, pip: false } },
+            { id: "pip", label: "3 · PiP", split: false, clean: false, layers: { scoreboard: true, pip: true, lower_third: true } },
+            { id: "clean", label: "4 · Чисто", split: false, clean: true, layers: {} },
+          ] as const
+        ).map((scene) => (
+          <button
+            key={scene.id}
+            className="op-wing-btn"
+            onClick={() => {
+              setSplitMode(scene.split);
+              if (props.cleanFeedActive !== scene.clean) {
+                props.onToggleCleanFeed();
+              }
+              (Object.entries(scene.layers) as [DskLayerState["id"], boolean][]).forEach(([lid, want]) => {
+                const cur = props.dskLayers.find((l) => l.id === lid)?.visible ?? false;
+                if (cur !== want) props.onToggleDskLayer(lid);
+              });
+              props.onShowToast("СЦЕНА", scene.label);
+            }}
+          >
+            {scene.label}
+          </button>
+        ))}
+        <div className="op-wing-divider" />
         <div className="op-wing-title">МАКРОСЫ</div>
         <button className="op-wing-btn" onClick={() => props.onRunMacro("start_half")}>
           ▶ СТАРТ

@@ -6,6 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -54,6 +58,19 @@ class MainActivity : ComponentActivity() {
     private var tallyState by mutableStateOf("OFF")
     private var isOledLock by mutableStateOf(false)
     private var showScopeGrid by mutableStateOf(false)
+    private var horizonDeg by mutableStateOf(0f)
+    private var sensorManager: SensorManager? = null
+    private val horizonListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            if (!showScopeGrid) return
+            val x = event.values.getOrNull(0) ?: return
+            val y = event.values.getOrNull(1) ?: return
+            val deg = (kotlin.math.atan2(x.toDouble(), y.toDouble()) * 180.0 / Math.PI).toFloat()
+            val norm = if (kotlin.math.abs(deg) > 90f) (if (deg > 0f) deg - 180f else deg + 180f) else deg
+            horizonDeg = norm
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
     private var wsConnected by mutableStateOf(false)
     private var pipelineRunning by mutableStateOf(false)
     private var aeAfLocked by mutableStateOf(false)
@@ -181,12 +198,14 @@ class MainActivity : ComponentActivity() {
             wsClient.connect()
         }
 
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         setContent {
             MaterialTheme {
                 MixCamScreen(
                     tallyState = tallyState,
                     isOledLock = isOledLock,
                     showScopeGrid = showScopeGrid,
+                    horizonDeg = horizonDeg,
                     onToggleScopeGrid = { showScopeGrid = !showScopeGrid },
                     wsConnected = wsConnected,
                     pipelineRunning = pipelineRunning,
@@ -275,6 +294,18 @@ class MainActivity : ComponentActivity() {
         window.attributes = lp
     }
 
+    override fun onResume() {
+        super.onResume()
+        sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { accel ->
+            sensorManager?.registerListener(horizonListener, accel, SensorManager.SENSOR_DELAY_UI)
+        }
+    }
+
+    override fun onPause() {
+        sensorManager?.unregisterListener(horizonListener)
+        super.onPause()
+    }
+
     override fun onDestroy() {
         wsClient.disconnect()
         if (serviceBound) {
@@ -291,6 +322,7 @@ private fun MixCamScreen(
     tallyState: String,
     isOledLock: Boolean,
     showScopeGrid: Boolean,
+    horizonDeg: Float,
     onToggleScopeGrid: () -> Unit,
     wsConnected: Boolean,
     pipelineRunning: Boolean,
@@ -356,6 +388,30 @@ private fun MixCamScreen(
                     drawLine(c, androidx.compose.ui.geometry.Offset(2f * w / 3f, 0f), androidx.compose.ui.geometry.Offset(2f * w / 3f, h), strokeWidth = 2f)
                     drawLine(c, androidx.compose.ui.geometry.Offset(0f, h / 3f), androidx.compose.ui.geometry.Offset(w, h / 3f), strokeWidth = 2f)
                     drawLine(c, androidx.compose.ui.geometry.Offset(0f, 2f * h / 3f), androidx.compose.ui.geometry.Offset(w, 2f * h / 3f), strokeWidth = 2f)
+
+                    // 90% Safe Action margin
+                    val safeColor = Color.White.copy(alpha = 0.35f)
+                    drawRect(
+                        color = safeColor,
+                        topLeft = androidx.compose.ui.geometry.Offset(w * 0.05f, h * 0.05f),
+                        size = androidx.compose.ui.geometry.Size(w * 0.9f, h * 0.9f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f)
+                    )
+
+                    // Live Horizon Level bar
+                    val levelOk = kotlin.math.abs(horizonDeg) <= 1.5f
+                    val levelColor = if (levelOk) Color.Green else Color(0xFFFF9800)
+                    val cx = w / 2f
+                    val cy = h / 2f
+                    val rad = Math.toRadians((-horizonDeg).toDouble())
+                    val dx = (60f * kotlin.math.cos(rad)).toFloat()
+                    val dy = (60f * kotlin.math.sin(rad)).toFloat()
+                    drawLine(
+                        color = levelColor,
+                        start = androidx.compose.ui.geometry.Offset(cx - dx, cy - dy),
+                        end = androidx.compose.ui.geometry.Offset(cx + dx, cy + dy),
+                        strokeWidth = 5f
+                    )
                 }
             }
         }
