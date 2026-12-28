@@ -35,14 +35,66 @@ struct CameraPreviewLayer: UIViewRepresentable {
         let view = PreviewView()
         view.videoPreviewLayer.session = session
         view.videoPreviewLayer.videoGravity = .resizeAspectFill
+        view.updateRotation()
         return view
     }
 
-    func updateUIView(_ uiView: PreviewView, context: Context) {}
+    func updateUIView(_ uiView: PreviewView, context: Context) {
+        uiView.updateRotation()
+    }
 
     final class PreviewView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var videoPreviewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            updateRotation()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            updateRotation()
+        }
+
+        func updateRotation() {
+            guard let connection = videoPreviewLayer.connection else { return }
+            let angle: CGFloat
+            switch window?.windowScene?.interfaceOrientation {
+            case .landscapeRight:
+                angle = 0
+            case .landscapeLeft:
+                angle = 180
+            case .portraitUpsideDown:
+                angle = 270
+            default:
+                angle = 90
+            }
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
+        }
+    }
+}
+
+private struct AdaptiveToolbarButton: View {
+    let title: String
+    var tint: Color = .black.opacity(0.75)
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .padding(.horizontal, 4)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.roundedRectangle(radius: 10))
+        .tint(tint)
     }
 }
 
@@ -160,7 +212,7 @@ struct ContentView: View {
                 }
 
                 VStack {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Text(camera.tallyState.rawValue)
                             .font(.caption.bold())
                             .padding(.horizontal, 10)
@@ -181,15 +233,18 @@ struct ContentView: View {
                                 .foregroundStyle(.red)
                                 .bold()
                         }
-                        Spacer()
+                        Spacer(minLength: 4)
                         Text(ws.isConnected ? "WS OK (\(Int(ws.measuredRttMs))ms)" : ws.lastStatus)
                             .foregroundStyle(ws.isConnected ? .green : .orange)
                     }
                     .font(.caption.monospaced())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                     .padding(10)
                     .background(.black.opacity(0.62))
                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .padding()
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
 
                     if let err = camera.permissionError {
                         Text(err)
@@ -209,53 +264,67 @@ struct ContentView: View {
 
                     Spacer()
 
-                    HStack(spacing: 8) {
-                        Button(camera.isStreaming ? "Стоп SRT" : "SRT Live") {
-                            if camera.isStreaming {
-                                camera.stopStreaming()
-                            } else {
-                                let profile: VideoCodecProfile = useHevc ? .hevc1080p60 : .h2641080p60
-                                camera.startStreaming(
-                                    host: ws.serverHost,
-                                    port: srtPort,
-                                    slot: ws.slot,
-                                    passphrase: srtPassphrase,
-                                    profile: profile
-                                )
+                    GeometryReader { barGeo in
+                        let isLandscape = barGeo.size.width > 560
+                        let columns = Array(
+                            repeating: GridItem(.flexible(), spacing: 6),
+                            count: isLandscape ? 8 : 4
+                        )
+                        LazyVGrid(columns: columns, spacing: 6) {
+                            AdaptiveToolbarButton(
+                                title: camera.isStreaming ? "Стоп SRT" : "SRT Live",
+                                tint: camera.isStreaming ? .red.opacity(0.85) : .blue.opacity(0.85)
+                            ) {
+                                if camera.isStreaming {
+                                    camera.stopStreaming()
+                                } else {
+                                    let profile: VideoCodecProfile = useHevc ? .hevc1080p60 : .h2641080p60
+                                    camera.startStreaming(
+                                        host: ws.serverHost,
+                                        port: srtPort,
+                                        slot: ws.slot,
+                                        passphrase: srtPassphrase,
+                                        profile: profile
+                                    )
+                                }
+                            }
+                            AdaptiveToolbarButton(
+                                title: camera.isRecording ? "Стоп REC" : "REC fMP4",
+                                tint: camera.isRecording ? .red.opacity(0.85) : .black.opacity(0.75)
+                            ) {
+                                if camera.isRecording { camera.stopRecording() }
+                                else { camera.startRecording(matchId: camera.currentMatchId) }
+                            }
+                            AdaptiveToolbarButton(
+                                title: "AE/AF: \(camera.isAeAfLocked ? "ВКЛ" : "ВЫКЛ")"
+                            ) {
+                                camera.toggleExposureFocusLock()
+                            }
+                            AdaptiveToolbarButton(title: "OLED") {
+                                camera.setOledLockMode(true)
+                            }
+                            AdaptiveToolbarButton(
+                                title: "🎛 Пульт",
+                                tint: .blue.opacity(0.85)
+                            ) {
+                                showStudioSheet = true
+                            }
+                            AdaptiveToolbarButton(title: showGridGuides ? "Сетка: ВКЛ" : "Сетка") {
+                                showGridGuides.toggle()
+                            }
+                            AdaptiveToolbarButton(title: "Настройки") {
+                                showConnectSheet = true
+                            }
+                            AdaptiveToolbarButton(title: ws.isConnected ? "Откл. WS" : "Подкл. WS") {
+                                if ws.isConnected { ws.disconnect() }
+                                else if ws.token.isEmpty { showConnectSheet = true }
+                                else { ws.connect() }
                             }
                         }
-                        .tint(camera.isStreaming ? .red.opacity(0.85) : .blue.opacity(0.85))
-                        Button(camera.isRecording ? "Стоп REC" : "REC fMP4") {
-                            if camera.isRecording { camera.stopRecording() }
-                            else { camera.startRecording(matchId: camera.currentMatchId) }
-                        }
-                        .tint(camera.isRecording ? .red.opacity(0.85) : .black.opacity(0.75))
-                        Button("AE/AF: \(camera.isAeAfLocked ? "ВКЛ" : "ВЫКЛ")") {
-                            camera.toggleExposureFocusLock()
-                        }
-                        Button("OLED") {
-                            camera.setOledLockMode(true)
-                        }
-                        Button("🎛 Пульт") {
-                            showStudioSheet = true
-                        }
-                        .tint(.blue.opacity(0.85))
-                        Button(showGridGuides ? "Сетка: ВКЛ" : "Сетка") {
-                            showGridGuides.toggle()
-                        }
-                        Button("Настройки") {
-                            showConnectSheet = true
-                        }
-                        Button(ws.isConnected ? "Откл. WS" : "Подкл. WS") {
-                            if ws.isConnected { ws.disconnect() }
-                            else if ws.token.isEmpty { showConnectSheet = true }
-                            else { ws.connect() }
-                        }
+                        .padding(.horizontal, 10)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.black.opacity(0.75))
-                    .font(.caption.bold())
-                    .padding(.bottom, 18)
+                    .frame(height: 86)
+                    .padding(.bottom, 10)
                 }
             }
         }
