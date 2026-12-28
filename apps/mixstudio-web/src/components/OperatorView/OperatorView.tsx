@@ -176,6 +176,8 @@ export function OperatorView(props: OperatorViewProps) {
   const pttRecorderRef = useRef<MediaRecorder | null>(null);
   const pttChunksRef = useRef<Blob[]>([]);
   const [showScopes, setShowScopes] = useState(false);
+  const [scopeMode, setScopeMode] = useState<"hist" | "peak" | "false">("hist");
+  const scopeOverlayRef = useRef<HTMLCanvasElement | null>(null);
   const [lumaBins, setLumaBins] = useState<number[]>(() => new Array(16).fill(0));
   const [overexposedPct, setOverexposedPct] = useState(0);
   const pvwStageRef = useRef<HTMLDivElement | null>(null);
@@ -258,7 +260,8 @@ export function OperatorView(props: OperatorViewProps) {
       if (!source) return;
       try {
         ctx.drawImage(source, 0, 0, 64, 36);
-        const data = ctx.getImageData(0, 0, 64, 36).data;
+        const img = ctx.getImageData(0, 0, 64, 36);
+        const data = img.data;
         const bins = new Array(16).fill(0);
         let zebraCount = 0;
         const total = 64 * 36;
@@ -270,12 +273,51 @@ export function OperatorView(props: OperatorViewProps) {
         const maxBin = Math.max(1, ...bins);
         setLumaBins(bins.map((b) => Math.round((b / maxBin) * 100)));
         setOverexposedPct(Math.round((zebraCount / total) * 100));
+
+        const ov = scopeOverlayRef.current;
+        const octx = ov?.getContext("2d");
+        if (ov && octx) {
+          if (scopeMode === "hist") {
+            octx.clearRect(0, 0, ov.width, ov.height);
+          } else {
+            const out = octx.createImageData(64, 36);
+            const od = out.data;
+            for (let y = 0; y < 36; y++) {
+              for (let x = 0; x < 64; x++) {
+                const idx = (y * 64 + x) * 4;
+                const l = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+                if (scopeMode === "false") {
+                  let r = 0, g = 0, b = 0;
+                  if (l < 35) { r = 128; b = 255; }
+                  else if (l < 95) { b = 220; g = 90; }
+                  else if (l < 155) { g = 200; }
+                  else if (l < 210) { r = 250; g = 200; }
+                  else { r = 255; }
+                  od[idx] = r; od[idx + 1] = g; od[idx + 2] = b; od[idx + 3] = 150;
+                } else {
+                  // Focus Peaking (simple Sobel-like luminance gradient)
+                  const rIdx = (y * 64 + Math.min(63, x + 1)) * 4;
+                  const bIdx = (Math.min(35, y + 1) * 64 + x) * 4;
+                  const lr = 0.299 * data[rIdx] + 0.587 * data[rIdx + 1] + 0.114 * data[rIdx + 2];
+                  const lb = 0.299 * data[bIdx] + 0.587 * data[bIdx + 1] + 0.114 * data[bIdx + 2];
+                  const edge = Math.abs(l - lr) + Math.abs(l - lb);
+                  if (edge > 28) {
+                    od[idx] = 0; od[idx + 1] = 255; od[idx + 2] = 120; od[idx + 3] = 230;
+                  } else {
+                    od[idx + 3] = 0;
+                  }
+                }
+              }
+            }
+            octx.putImageData(out, 0, 0);
+          }
+        }
       } catch {
         // Ignore cross-origin tainted frame
       }
-    }, 500);
+    }, 350);
     return () => window.clearInterval(id);
-  }, [showScopes]);
+  }, [showScopes, scopeMode]);
 
   useEffect(() => {
     return () => {
@@ -822,45 +864,78 @@ export function OperatorView(props: OperatorViewProps) {
                     color: showScopes ? "#fff" : "#94a3b8",
                   }}
                   onClick={() => setShowScopes((v) => !v)}
-                  title="Живая Luma Histogram и Zebra (пересвет ≥ 92%)"
+                  title="Живые видео-приборы: Luma Histogram, Zebra, Focus Peaking, False Color"
                 >
                   📊 Scope
                 </button>
+                {showScopes && (
+                  <button
+                    className="btn-sm"
+                    style={{
+                      padding: "0 5px",
+                      minHeight: 16,
+                      fontSize: 9,
+                      background: scopeMode !== "hist" ? "#15803d" : "#0f172a",
+                      borderColor: "#4ade80",
+                      color: "#bbf7d0",
+                    }}
+                    onClick={() => setScopeMode((m) => (m === "hist" ? "peak" : m === "peak" ? "false" : "hist"))}
+                    title="Переключить режим: Histogram -> Focus Peaking -> False Color"
+                  >
+                    {scopeMode === "hist" ? "Hist" : scopeMode === "peak" ? "Peak" : "False"}
+                  </button>
+                )}
                 {pvwMedia ? pvwMedia.name.slice(0, 18) : `${pvwCam.fps}fps · ${pvwCam.temp}°C · ${pvwCam.bat}%`}
               </span>
             </div>
             <div className="op-mon-stage" ref={pvwStageRef}>
               {renderSlotFeed(props.pvwSlot, pvwCam, pvwMedia, true)}
               {showScopes && (
-                <div
-                  style={{
-                    position: "absolute",
-                    right: 6,
-                    bottom: 6,
-                    padding: "4px 6px",
-                    background: "rgba(2, 6, 23, 0.85)",
-                    border: `1px solid ${overexposedPct > 10 ? "#ef4444" : "#334155"}`,
-                    borderRadius: 5,
-                    zIndex: 5,
-                    pointerEvents: "none",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "flex-end", gap: 1, height: 28, width: 64 }}>
-                    {lumaBins.map((h, i) => (
-                      <div
-                        key={i}
-                        style={{
-                          flex: 1,
-                          height: `${Math.max(2, h)}%`,
-                          background: i >= 14 ? "#ef4444" : i >= 11 ? "#facc15" : "#38bdf8",
-                        }}
-                      />
-                    ))}
+                <>
+                  <canvas
+                    ref={scopeOverlayRef}
+                    width={64}
+                    height={36}
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
+                      pointerEvents: "none",
+                      zIndex: 4,
+                      imageRendering: "pixelated",
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: "absolute",
+                      right: 6,
+                      bottom: 6,
+                      padding: "4px 6px",
+                      background: "rgba(2, 6, 23, 0.85)",
+                      border: `1px solid ${overexposedPct > 10 ? "#ef4444" : "#334155"}`,
+                      borderRadius: 5,
+                      zIndex: 5,
+                      pointerEvents: "none",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "flex-end", gap: 1, height: 28, width: 64 }}>
+                      {lumaBins.map((h, i) => (
+                        <div
+                          key={i}
+                          style={{
+                            flex: 1,
+                            height: `${Math.max(2, h)}%`,
+                            background: i >= 14 ? "#ef4444" : i >= 11 ? "#facc15" : "#38bdf8",
+                          }}
+                        />
+                      ))}
+                    </div>
+                    <div style={{ fontSize: 8.5, fontFamily: "monospace", color: overexposedPct > 10 ? "#fca5a5" : "#94a3b8", marginTop: 2 }}>
+                      {scopeMode.toUpperCase()} · ZEBRA: {overexposedPct}%
+                    </div>
                   </div>
-                  <div style={{ fontSize: 8.5, fontFamily: "monospace", color: overexposedPct > 10 ? "#fca5a5" : "#94a3b8", marginTop: 2 }}>
-                    ZEBRA: {overexposedPct}%
-                  </div>
-                </div>
+                </>
               )}
               {props.toast == null && (
                 <div className="op-pvw-next">

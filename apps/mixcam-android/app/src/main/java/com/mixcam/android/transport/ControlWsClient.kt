@@ -35,6 +35,7 @@ class ControlWsClient(
     private var reconnectDelayMs = 1500L
     private var lastCommandSentMs = 0L
     private var measuredRttMs = 0.0
+    private var lastIntercomClipId: String?
 
     var onTallyChanged: ((String, Boolean) -> Unit)? = null
     var onRecordingCommand: ((Boolean, String?) -> Unit)? = null
@@ -43,6 +44,7 @@ class ControlWsClient(
     var onCameraCue: ((String, Long) -> Unit)? = null
     var onConnectionChanged: ((Boolean, String) -> Unit)? = null
     var onProtocolError: ((Int, String) -> Unit)? = null
+    var onIntercomAudio: ((ByteArray) -> Unit)? = null
     var telemetryProvider: (() -> AndroidTelemetry?)? = null
 
     fun connect() {
@@ -154,11 +156,37 @@ class ControlWsClient(
         val runnable = object : Runnable {
             override fun run() {
                 sendTelemetry()
+                pollIntercomLatest()
                 handler.postDelayed(this, 2000L)
             }
         }
         telemetryRunnable = runnable
         handler.post(runnable)
+    }
+
+    private fun pollIntercomLatest() {
+        if (token.isBlank() || onIntercomAudio == null) return
+        val scheme = if (useTls) "https" else "http"
+        val req = Request.Builder()
+            .url("$scheme://$host:$port/api/intercom/latest?slot=$slot")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .build()
+        httpClient.newCall(req).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {}
+            override fun onResponse(call: okhttp3.Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) return
+                    val body = res.body?.string() ?: return
+                    val clip = runCatching { JSONObject(body).optJSONObject("clip") }.getOrNull() ?: return
+                    val clipId = clip.optString("id")
+                    val b64 = clip.optString("audio_b64")
+                    if (clipId.isBlank() || b64.isBlank() || clipId == lastIntercomClipId) return
+                    lastIntercomClipId = clipId
+                    val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull() ?: return
+                    handler.post { onIntercomAudio?.invoke(bytes) }
+                }
+            }
+        })
     }
 
     private fun stopTelemetryLoop() {

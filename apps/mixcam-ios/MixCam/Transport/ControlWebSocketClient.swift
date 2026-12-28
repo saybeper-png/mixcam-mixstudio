@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import UIKit
 
@@ -25,6 +26,8 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
     private var reconnectWorkItem: DispatchWorkItem?
     private var manualDisconnect = false
     private var reconnectDelaySec: TimeInterval = 1.5
+    private var lastIntercomClipId: String?
+    private var intercomPlayer: AVAudioPlayer?
 
     private enum PrefKeys {
         static let host = "mixcam_ws_host"
@@ -159,7 +162,40 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
                 Task { @MainActor in self.measuredRttMs = rtt }
             }
             self.sendTelemetry()
+            self.pollIntercomLatest()
         }
+    }
+
+    private func pollIntercomLatest() {
+        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedToken.isEmpty else { return }
+        let scheme = useTls ? "https" : "http"
+        var comps = URLComponents()
+        comps.scheme = scheme
+        comps.host = serverHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        comps.port = port
+        comps.path = "/api/intercom/latest"
+        comps.queryItems = [URLQueryItem(name: "slot", value: String(slot))]
+        guard let url = comps.url else { return }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(trimmedToken)", forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            guard let self, let data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let clip = json["clip"] as? [String: Any],
+                  let clipId = clip["id"] as? String,
+                  let b64 = clip["audio_b64"] as? String,
+                  clipId != self.lastIntercomClipId,
+                  let audioData = Data(base64Encoded: b64) else { return }
+            self.lastIntercomClipId = clipId
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ptt_\(clipId).webm")
+            try? audioData.write(to: tmp)
+            Task { @MainActor in
+                self.intercomPlayer = try? AVAudioPlayer(data: audioData)
+                self.intercomPlayer?.prepareToPlay()
+                self.intercomPlayer?.play()
+            }
+        }.resume()
     }
 
     private func sendEnvelope(type: String, payload: [String: Any]) {

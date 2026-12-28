@@ -161,6 +161,21 @@ class MainActivity : ComponentActivity() {
             onProtocolError = { code, name ->
                 runOnUiThread { statusText = "Ошибка $code: $name" }
             }
+            onIntercomAudio = { audioBytes ->
+                runCatching {
+                    val tmp = java.io.File.createTempFile("ptt_", ".webm", cacheDir)
+                    tmp.writeBytes(audioBytes)
+                    android.media.MediaPlayer().apply {
+                        setDataSource(tmp.absolutePath)
+                        setOnCompletionListener { mp ->
+                            mp.release()
+                            tmp.delete()
+                        }
+                        prepare()
+                        start()
+                    }
+                }
+            }
             onCameraControl = { param, value ->
                 runOnUiThread {
                     captureService?.applyRemoteControl(param, value)
