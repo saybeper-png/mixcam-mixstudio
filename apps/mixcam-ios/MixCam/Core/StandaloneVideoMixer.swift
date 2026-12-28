@@ -1,3 +1,4 @@
+import Combine
 import CoreImage
 import CoreVideo
 import Foundation
@@ -33,6 +34,7 @@ public struct MixerStatusSnapshot: Sendable {
 ///   PGM packet routing to the outbound `SrtTransportAdapter` / local PGM buffer.
 /// - For CoreImage compositing (CUT/MIX crossfade + scoreboard overlay), composites
 ///   1920x1080 `CVPixelBuffer` frames via GPU-backed `CIContext`.
+@available(macOS 10.15, iOS 13.0, *)
 public final class StandaloneVideoMixer: ObservableObject {
     public static let outputWidth = 1920
     public static let outputHeight = 1080
