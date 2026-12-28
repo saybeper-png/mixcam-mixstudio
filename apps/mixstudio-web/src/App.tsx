@@ -841,6 +841,39 @@ export function App() {
                       }
                       setDskLayers((prev) => prev.map((l) => (l.id === "scoreboard" || l.id === "lower_third" ? { ...l, visible: true } : l)));
                       showToast("■ ФИНАЛ МАТЧА", "Таймер и запись остановлены");
+                    } else if (macro === "timeout") {
+                      setClockRunning(false);
+                      setPgmSlot(1);
+                      emitScoreUpdate({ clock_running: false });
+                      emitWS("scene.switch", { scene_id: "cam1_main", transition: "CUT", dur_ms: 0 }, "scene");
+                      setDskLayers((prev) => prev.map((l) => (l.id === "lower_third" || l.id === "scoreboard" ? { ...l, visible: true } : l)));
+                      showToast("⏱ ТАЙМ-АУТ", "Пауза таймера · КАМ 1 + титр");
+                    } else if (macro === "second_half") {
+                      setPeriod(2);
+                      setHomeFouls(0);
+                      setAwayFouls(0);
+                      setClockSec(0);
+                      setCleanFeedActive(false);
+                      setClockRunning(true);
+                      setDskLayers((prev) => prev.map((l) => (l.id === "scoreboard" ? { ...l, visible: true } : l)));
+                      emitScoreUpdate({ period: 2, clock_sec: 0, clock_running: true, home_fouls: 0, away_fouls: 0 });
+                      showToast("2-й ТАЙМ", "Период 2 · Фолы сброшены · Таймер старт");
+                    } else if (macro === "emergency") {
+                      setClockRunning(false);
+                      setPgmSlot(1);
+                      setCleanFeedActive(false);
+                      emitScoreUpdate({ clock_running: false });
+                      emitWS("scene.switch", { scene_id: "cam1_main", transition: "CUT", dur_ms: 0 }, "scene");
+                      setDskLayers((prev) =>
+                        prev.map((l) =>
+                          l.id === "logo" || l.id === "lower_third"
+                            ? { ...l, visible: true }
+                            : l.id === "pip" || l.id === "telestration"
+                            ? { ...l, visible: false }
+                            : l
+                        )
+                      );
+                      showToast("🚨 ПАУЗА ЭФИРА", "Безопасный общий план КАМ 1 + логотип");
                     }
                   }}
                   onCameraParamChange={(slot: number, param: ControlWheelParam, value: number) => {

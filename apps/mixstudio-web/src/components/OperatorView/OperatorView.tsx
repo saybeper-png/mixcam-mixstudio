@@ -51,7 +51,7 @@ interface OperatorViewProps {
   onToggleDskLayer: (id: DskLayerState["id"]) => void;
   onToggleCleanFeed: () => void;
   onToggleRecording: () => void;
-  onRunMacro: (macro: "start_half" | "halftime" | "final") => void;
+  onRunMacro: (macro: "start_half" | "halftime" | "final" | "timeout" | "second_half" | "emergency") => void;
   onCameraParamChange: (slot: number, param: ControlWheelParam, value: number) => void;
   onResetCameraControls: (slot: number) => void;
   onSendCue: (slot: number, text: string) => void;
@@ -842,6 +842,30 @@ export function OperatorView(props: OperatorViewProps) {
           onClick={() => props.onRunMacro("final")}
         >
           {props.safeMode ? "🔒 ФИНАЛ" : "■ ФИНАЛ"}
+        </button>
+        <button
+          className="op-wing-btn"
+          style={{ borderColor: "#f59e0b", color: "#fde68a" }}
+          onClick={() => props.onRunMacro("timeout")}
+          title="Пауза таймера + общий план КАМ 1 + титр"
+        >
+          ⏱ ТАЙМ-АУТ
+        </button>
+        <button
+          className="op-wing-btn"
+          style={{ borderColor: "#38bdf8", color: "#bae6fd" }}
+          onClick={() => props.onRunMacro("second_half")}
+          title="2-й тайм: период 2, сброс фолов, сброс и старт таймера"
+        >
+          2-й ТАЙМ
+        </button>
+        <button
+          className="op-wing-btn"
+          style={{ borderColor: "#ef4444", color: "#fca5a5" }}
+          onClick={() => props.onRunMacro("emergency")}
+          title="Аварийная пауза эфира: безопасный общий план КАМ 1 + логотип"
+        >
+          🚨 ПАУЗА ЭФ.
         </button>
       </aside>
 
