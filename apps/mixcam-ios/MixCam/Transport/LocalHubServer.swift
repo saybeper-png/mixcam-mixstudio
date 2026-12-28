@@ -21,6 +21,7 @@ final class LocalHubServer: ObservableObject {
     @Published private(set) var connectedPeers: Int = 0
     @Published private(set) var previewImages: [Int: UIImage] = [:]
     @Published private(set) var previewAgesMs: [Int: Int] = [:]
+    let mixer = StandaloneVideoMixer()
 
     private let queue = DispatchQueue(label: "com.mixcam.localhub", qos: .userInitiated)
     private var listener: NWListener?
@@ -69,6 +70,7 @@ final class LocalHubServer: ObservableObject {
             }
             nwListener.start(queue: queue)
             self.listener = nwListener
+            self.mixer.start()
         } catch {
             DispatchQueue.main.async {
                 self.isRunning = false
@@ -78,6 +80,7 @@ final class LocalHubServer: ObservableObject {
     }
 
     func stop() {
+        mixer.stop()
         listener?.cancel()
         listener = nil
         DispatchQueue.main.async {
@@ -90,6 +93,10 @@ final class LocalHubServer: ObservableObject {
         if type == "scene.switch", let sceneId = payload["scene_id"] as? String {
             let digits = sceneId.filter { $0.isNumber }
             if let nextSlot = Int(digits), (1...9).contains(nextSlot) {
+                let trStr = (payload["transition"] as? String ?? "CUT").uppercased()
+                let trMode: MixerTransitionMode = (trStr == "MIX") ? .mix : .cut
+                let dur = Int64(payload["dur_ms"] as? Int ?? 500)
+                mixer.switchPgm(to: nextSlot, mode: trMode, durationMs: dur)
                 DispatchQueue.main.async {
                     self.pvwSlot = self.pgmSlot
                     self.pgmSlot = nextSlot
@@ -323,6 +330,42 @@ final class LocalHubServer: ObservableObject {
             }
             storeLock.unlock()
             let data = (try? JSONSerialization.data(withJSONObject: ["slots": slotsDict])) ?? Data("{}".utf8)
+            sendResponse(connection, status: "200 OK", contentType: "application/json", body: data)
+            return
+        }
+
+        if method == "POST" && path == "/api/stream/ts" {
+            let slotVal = comps?.queryItems?.first(where: { $0.name == "slot" })?.value.flatMap(Int.init) ?? 1
+            mixer.ingestTsData(slot: slotVal, data: body)
+            let json = "{\"ok\":true,\"slot\":\(slotVal),\"bytes\":\(body.count),\"pgm_slot\":\(mixer.pgmSlot)}"
+            sendResponse(connection, status: "200 OK", contentType: "application/json", body: Data(json.utf8))
+            return
+        }
+
+        if method == "GET" && path == "/api/mixer/status" {
+            let snap = mixer.statusSnapshot()
+            let slotsArr = snap.slots.map { s -> [String: Any] in
+                [
+                    "slot": s.slot,
+                    "bytes": s.bytesReceived,
+                    "packets": s.packetsReceived,
+                    "online": s.isOnline
+                ]
+            }
+            let payload: [String: Any] = [
+                "running": snap.running,
+                "pgm_slot": snap.pgmSlot,
+                "pvw_slot": snap.pvwSlot,
+                "transition": snap.transition,
+                "mix_progress": snap.mixProgress,
+                "pgm_packets": snap.pgmPacketsForwarded,
+                "pgm_bytes": snap.pgmBytesForwarded,
+                "bitrate_mbps": mixer.bitrateMbps,
+                "resolution": snap.resolution,
+                "target_fps": snap.targetFps,
+                "slots": slotsArr
+            ]
+            let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
             sendResponse(connection, status: "200 OK", contentType: "application/json", body: data)
             return
         }

@@ -527,6 +527,31 @@ struct ContentView: View {
                                     }
                                 }
 
+                                // Live Standalone 1080p60 PGM Mixer status strip (shown when Phone-as-Host is active)
+                                if localHub.isRunning {
+                                    HStack(spacing: 6) {
+                                        Text("МИКШЕР 1080p60")
+                                            .font(.system(size: 9, weight: .black))
+                                            .foregroundStyle(.cyan)
+                                        Text("PGM К\(localHub.mixer.pgmSlot)")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(.red)
+                                        Text("PVW К\(localHub.mixer.pvwSlot)")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(.green)
+                                        Text(localHub.mixer.transition.rawValue)
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(.white.opacity(0.9))
+                                        Spacer()
+                                        Text(String(format: "%.1f Mbps · TS %lld", localHub.mixer.bitrateMbps, localHub.mixer.pgmPacketsForwarded))
+                                            .font(.system(size: 9, design: .monospaced))
+                                            .foregroundStyle(.white.opacity(0.8))
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
+                                }
+
                                 // Row 1: Live Preview Thumbnail Cards K1..K4 + CUT/MIX
                                 HStack(spacing: 6) {
                                     ForEach(1...4, id: \.self) { camSlot in

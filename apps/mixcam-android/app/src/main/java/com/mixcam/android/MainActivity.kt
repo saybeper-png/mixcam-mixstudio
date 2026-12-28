@@ -1016,6 +1016,33 @@ private fun MixCamScreen(
                                 }
                             }
 
+                            // Live Standalone 1080p60 PGM Mixer status strip (shown when Phone-as-Host is active)
+                            if (hostRunning) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = "МИКШЕР 1080p60 · PGM К$pgmSlot · PVW К$pvwSlot",
+                                        color = Color(0xFF22D3EE),
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = String.format(Locale.US, "%s", miniTransition),
+                                        color = Color.White,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
                             // Row 1: Live Preview Thumbnail Cards K1..K4 + CUT/MIX
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),

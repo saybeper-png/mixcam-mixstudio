@@ -1,5 +1,6 @@
 package com.mixcam.android.transport
 
+import com.mixcam.android.core.StandaloneVideoMixer
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -23,6 +24,7 @@ class LocalHubServer(
     private var serverSocket: ServerSocket? = null
     private val executor = Executors.newCachedThreadPool()
     private val frames = ConcurrentHashMap<Int, Pair<ByteArray, Long>>()
+    val mixer = StandaloneVideoMixer()
 
     @Volatile var localIp: String = "0.0.0.0"
         private set
@@ -49,6 +51,7 @@ class LocalHubServer(
     fun start() {
         if (running.getAndSet(true)) return
         localIp = findLocalWifiIpv4() ?: "127.0.0.1"
+        mixer.start()
         executor.execute {
             runCatching {
                 val ss = ServerSocket(port)
@@ -64,6 +67,7 @@ class LocalHubServer(
     }
 
     fun stop() {
+        mixer.stop()
         running.set(false)
         runCatching { serverSocket?.close() }
         serverSocket = null
@@ -75,6 +79,9 @@ class LocalHubServer(
                 val digits = payload.optString("scene_id").filter { it.isDigit() }
                 val next = digits.toIntOrNull()
                 if (next != null && next in 1..9) {
+                    val tr = payload.optString("transition", "CUT")
+                    val dur = payload.optLong("dur_ms", 500L)
+                    mixer.switchPgm(next, tr, dur)
                     pvwSlot = pgmSlot
                     pgmSlot = next
                 }
@@ -213,6 +220,22 @@ class LocalHubServer(
                             }
                         }
                         send("200 OK", "application/json", JSONObject().put("slots", slotsObj).toString().toByteArray())
+                    }
+                    method == "POST" && path == "/api/stream/ts" -> {
+                        val slot = query.split("&")
+                            .firstOrNull { it.startsWith("slot=") }
+                            ?.substringAfter("=")?.toIntOrNull() ?: 1
+                        mixer.ingestTsData(slot, body)
+                        val json = JSONObject()
+                            .put("ok", true)
+                            .put("slot", slot)
+                            .put("bytes", body.size)
+                            .put("pgm_slot", mixer.pgmSlot)
+                            .toString()
+                        send("200 OK", "application/json", json.toByteArray())
+                    }
+                    method == "GET" && path == "/api/mixer/status" -> {
+                        send("200 OK", "application/json", mixer.statusJson().toString().toByteArray())
                     }
                     method == "POST" && path == "/api/command" -> {
                         val obj = JSONObject(String(body, Charsets.UTF_8))
