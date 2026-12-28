@@ -25,6 +25,9 @@ class LocalHubServer(
     private val executor = Executors.newCachedThreadPool()
     private val frames = ConcurrentHashMap<Int, Pair<ByteArray, Long>>()
     val mixer = StandaloneVideoMixer()
+    val udpTsListener = UdpSrtListener(8890) { slot, bytes ->
+        mixer.ingestTsData(slot, bytes)
+    }
 
     @Volatile var localIp: String = "0.0.0.0"
         private set
@@ -52,6 +55,7 @@ class LocalHubServer(
         if (running.getAndSet(true)) return
         localIp = findLocalWifiIpv4() ?: "127.0.0.1"
         mixer.start()
+        udpTsListener.start(defaultSlot = 1)
         executor.execute {
             runCatching {
                 val ss = ServerSocket(port)
@@ -67,6 +71,7 @@ class LocalHubServer(
     }
 
     fun stop() {
+        udpTsListener.stop()
         mixer.stop()
         running.set(false)
         runCatching { serverSocket?.close() }

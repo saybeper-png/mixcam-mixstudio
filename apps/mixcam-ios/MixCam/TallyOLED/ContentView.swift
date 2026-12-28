@@ -159,6 +159,7 @@ struct ContentView: View {
     @State private var latestDownloadUrl: URL?
     @StateObject private var bonjour = BonjourDiscovery()
     @StateObject private var localHub = LocalHubServer()
+    @StateObject private var liveKit = LiveKitIntercomClient()
     @State private var focusPoint: CGPoint?
     @State private var pinchStartZoom: CGFloat = 1.0
     @State private var miniTransition: String = "CUT"
@@ -435,30 +436,27 @@ struct ContentView: View {
                         Spacer(minLength: 4)
                         Button {
                             Haptics.tap()
-                            let scheme = ws.useTls ? "https" : "http"
-                            guard let url = URL(string: "\(scheme)://\(ws.serverHost):\(ws.port)/api/intercom/livekit-token?identity=cam\(ws.slot)&room=mixcam") else { return }
-                            intercomStatusText = "Интерком: запрос токена…"
-                            var req = URLRequest(url: url, timeoutInterval: 3.0)
-                            if !ws.token.isEmpty {
-                                req.setValue("Bearer \(ws.token)", forHTTPHeaderField: "Authorization")
-                            }
-                            URLSession.shared.dataTask(with: req) { data, resp, err in
-                                DispatchQueue.main.async {
-                                    if let http = resp as? HTTPURLResponse, http.statusCode == 200, data != nil {
-                                        intercomStatusText = "🎙 LiveKit готов (cam\(ws.slot))"
-                                    } else {
-                                        intercomStatusText = "Интерком: \(err?.localizedDescription ?? "недоступен")"
-                                    }
-                                    Task { @MainActor in
-                                        try? await Task.sleep(for: .seconds(3))
-                                        intercomStatusText = nil
-                                    }
+                            Task {
+                                if liveKit.isConnected {
+                                    await liveKit.disconnect()
+                                } else {
+                                    await liveKit.connect(
+                                        serverHost: ws.serverHost,
+                                        port: ws.port,
+                                        useTls: ws.useTls,
+                                        authToken: ws.token,
+                                        roomName: "mixcam",
+                                        identity: "cam\(ws.slot)"
+                                    )
                                 }
-                            }.resume()
+                                intercomStatusText = liveKit.statusMessage
+                                try? await Task.sleep(for: .seconds(3))
+                                intercomStatusText = nil
+                            }
                         } label: {
-                            Image(systemName: intercomStatusText != nil ? "mic.fill" : "mic")
+                            Image(systemName: liveKit.isConnected ? "mic.fill" : "mic")
                                 .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(intercomStatusText != nil ? .green : .white.opacity(0.85))
+                                .foregroundStyle(liveKit.isConnected ? .green : .white.opacity(0.85))
                         }
                         Button {
                             withAnimation(.easeOut(duration: 0.2)) { showChatOverlay.toggle() }

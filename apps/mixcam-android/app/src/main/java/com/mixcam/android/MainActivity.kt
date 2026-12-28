@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.mixcam.android.capture.AudioLevelMonitor
 import com.mixcam.android.core.VideoCodecProfile
 import com.mixcam.android.transport.ControlWsClient
 import com.mixcam.android.transport.LocalHubServer
@@ -108,6 +109,9 @@ class MainActivity : ComponentActivity() {
     private var pgmSlot by mutableStateOf(1)
     private var pvwSlot by mutableStateOf(2)
     private var mixerFps by mutableStateOf(60)
+    private var audioLevelPct by mutableStateOf(0f)
+    private var audioPeakPct by mutableStateOf(0f)
+    private var audioMonitor: AudioLevelMonitor? = null
     private val previewBitmaps = mutableStateMapOf<Int, ImageBitmap>()
     private val previewTimestamps = mutableStateMapOf<Int, Long>()
 
@@ -318,6 +322,15 @@ class MainActivity : ComponentActivity() {
         }
 
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        audioMonitor = AudioLevelMonitor { lvl, peak ->
+            runOnUiThread {
+                audioLevelPct = lvl
+                audioPeakPct = peak
+            }
+        }
+        if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            audioMonitor?.start()
+        }
         setContent {
             MaterialTheme {
                 MixCamScreen(
@@ -346,6 +359,8 @@ class MainActivity : ComponentActivity() {
                     pgmSlot = pgmSlot,
                     pvwSlot = pvwSlot,
                     mixerFps = mixerFps,
+                    audioLevelPct = audioLevelPct,
+                    audioPeakPct = audioPeakPct,
                     onToggleMixerFps = {
                         val next = if (mixerFps == 60) 30 else 60
                         mixerFps = next
@@ -476,19 +491,24 @@ class MainActivity : ComponentActivity() {
         window.attributes = lp
     }
 
+    override fun onPause() {
+        sensorManager?.unregisterListener(horizonListener)
+        audioMonitor?.stop()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            audioMonitor?.start()
+        }
         sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { accel ->
             sensorManager?.registerListener(horizonListener, accel, SensorManager.SENSOR_DELAY_UI)
         }
     }
 
-    override fun onPause() {
-        sensorManager?.unregisterListener(horizonListener)
-        super.onPause()
-    }
-
     override fun onDestroy() {
+        audioMonitor?.stop()
         localHub.stop()
         wsClient.disconnect()
         if (serviceBound) {
@@ -520,6 +540,8 @@ private fun MixCamScreen(
     pgmSlot: Int,
     pvwSlot: Int,
     mixerFps: Int,
+    audioLevelPct: Float,
+    audioPeakPct: Float,
     onToggleMixerFps: () -> Unit,
     previewBitmaps: Map<Int, ImageBitmap>,
     previewTimestamps: Map<Int, Long>,
@@ -826,6 +848,34 @@ private fun MixCamScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        // Live Microphone VU-bar with Peak Hold marker
+                        Box(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(6.dp)
+                                .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(3.dp))
+                        ) {
+                            val frac = (audioLevelPct / 100f).coerceIn(0f, 1f)
+                            val vuColor = when {
+                                audioLevelPct > 85f -> Color.Red
+                                audioLevelPct > 60f -> Color.Yellow
+                                else -> Color(0xFF22C55E)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width((36f * frac).dp)
+                                    .height(6.dp)
+                                    .background(vuColor, RoundedCornerShape(3.dp))
+                            )
+                            val peakFrac = (audioPeakPct / 100f).coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .padding(start = (34f * peakFrac).dp)
+                                    .width(2.dp)
+                                    .height(6.dp)
+                                    .background(if (audioPeakPct >= 90f) Color.Red else Color.White)
+                            )
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
