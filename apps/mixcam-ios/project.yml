@@ -13,8 +13,8 @@ targets:
     platform: iOS
     sources:
       - path: MixCam
-    info:
-      path: MixCam/Info.plist
+        excludes:
+          - Info.plist
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.mixcam.ios
       GENERATE_INFOPLIST_FILE: false

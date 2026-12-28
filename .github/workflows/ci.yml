@@ -201,6 +201,9 @@ jobs:
             build
           mkdir -p build/Payload
           cp -R build/DerivedData/Build/Products/Release-iphoneos/MixCam.app build/Payload/
+          plutil -p build/Payload/MixCam.app/Info.plist | grep -q NSCameraUsageDescription
+          plutil -p build/Payload/MixCam.app/Info.plist | grep -q NSMicrophoneUsageDescription
+          plutil -p build/Payload/MixCam.app/Info.plist | grep -q NSLocalNetworkUsageDescription
           cd build && zip -qry MixCam-unsigned.ipa Payload
 
       - name: Upload unsigned iOS IPA artifact
