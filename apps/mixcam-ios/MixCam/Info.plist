@@ -39,6 +39,12 @@
     </array>
     <key>UILaunchScreen</key>
     <dict/>
+    <key>UIFileSharingEnabled</key>
+    <true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <true/>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>MixCam сохраняет записанные видеофайлы матча в медиатеку Фото.</string>
     <key>NSCameraUsageDescription</key>
     <string>MixCam использует камеру для мультикамерной трансляции и локальной записи матча.</string>
     <key>NSMicrophoneUsageDescription</key>

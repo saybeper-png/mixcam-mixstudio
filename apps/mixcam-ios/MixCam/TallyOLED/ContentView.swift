@@ -137,9 +137,11 @@ struct ContentView: View {
     @EnvironmentObject var ws: ControlWebSocketClient
     @State private var showConnectSheet = false
     @State private var showStudioSheet = false
+    @State private var showRecordingsSheet = false
     @State private var showQrScanner = false
     @State private var showGridGuides = false
     @State private var showMiniConsole = false
+    @AppStorage("mixcam_app_mode") private var appMode: String = "hybrid"
     @State private var showManualWheel = false
     @State private var manualParam: String = "ev"
     @State private var manualEv: Double = 0.0
@@ -427,17 +429,58 @@ struct ContentView: View {
 
                     if !hudHidden {
                         if let recSummary = camera.lastRecordingSummary {
-                            Text("fMP4: \(recSummary)")
-                                .font(.caption2.monospaced())
-                                .padding(6)
-                                .background(.black.opacity(0.6))
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                            Button {
+                                Haptics.tap()
+                                showRecordingsSheet = true
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(.green)
+                                    Text("\(recSummary) · Открыть →")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.white)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .overlay(Capsule().stroke(.green.opacity(0.55), lineWidth: 1))
+                            }
                         }
 
                         Spacer()
 
-                        if showMiniConsole {
+                        if showMiniConsole || appMode == "console" {
                             VStack(spacing: 6) {
+                                // Honest connection & mode header
+                                HStack(spacing: 6) {
+                                    Button {
+                                        if !ws.isConnected { showConnectSheet = true }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Circle()
+                                                .fill(ws.isConnected ? Color.green : Color.orange)
+                                                .frame(width: 7, height: 7)
+                                            Text(ws.isConnected ? "Онлайн · \(ws.serverHost)" : "Автономно — подключите WS")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .lineLimit(1)
+                                        }
+                                        .foregroundStyle(ws.isConnected ? .green : .orange)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(.black.opacity(0.55), in: Capsule())
+                                    }
+                                    Spacer()
+                                    Button {
+                                        Haptics.tap()
+                                        showRecordingsSheet = true
+                                    } label: {
+                                        Label("Записи", systemImage: "folder.fill")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(.cyan)
+                                    }
+                                }
+
+                                // Row 1: Cameras 1..4 + CUT/MIX
                                 HStack(spacing: 6) {
                                     ForEach(1...4, id: \.self) { camSlot in
                                         ProHudButton(
@@ -459,7 +502,15 @@ struct ContentView: View {
                                         miniTransition = (miniTransition == "CUT") ? "MIX" : "CUT"
                                     }
                                 }
+
+                                // Row 2: Live Score (Home +1/-1, Away +1/-1)
                                 HStack(spacing: 6) {
+                                    ProHudButton(icon: "minus.circle", title: "ДОМ", activeColor: .black.opacity(0.65)) {
+                                        Haptics.tap()
+                                        let next = max(0, ws.homeScore - 1)
+                                        ws.homeScore = next
+                                        ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
+                                    }
                                     ProHudButton(icon: "soccerball", title: "ДОМ +1 (\(ws.homeScore))", activeColor: .green.opacity(0.82)) {
                                         Haptics.heavy()
                                         let next = ws.homeScore + 1
@@ -472,15 +523,44 @@ struct ContentView: View {
                                         ws.awayScore = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["away_score": next])
                                     }
+                                    ProHudButton(icon: "minus.circle", title: "ГОСТЬ", activeColor: .black.opacity(0.65)) {
+                                        Haptics.tap()
+                                        let next = max(0, ws.awayScore - 1)
+                                        ws.awayScore = next
+                                        ws.sendQuickCommand(type: "score.update", payload: ["away_score": next])
+                                    }
+                                }
+
+                                // Row 3: Clock, Fouls, Replay 5/12/20s
+                                HStack(spacing: 6) {
+                                    ProHudButton(
+                                        icon: ws.clockRunning ? "pause.fill" : "play.fill",
+                                        title: ws.clockRunning ? "ПАУЗА" : "ТАЙМЕР",
+                                        activeColor: ws.clockRunning ? .yellow.opacity(0.88) : .blue.opacity(0.75),
+                                        foreground: ws.clockRunning ? .black : .white
+                                    ) {
+                                        Haptics.tap()
+                                        let next = !ws.clockRunning
+                                        ws.clockRunning = next
+                                        ws.sendQuickCommand(type: "score.update", payload: ["clock_running": next])
+                                    }
                                     ProHudButton(icon: "exclamationmark.triangle.fill", title: "ФОЛ (\(ws.homeFouls))", activeColor: .orange.opacity(0.85)) {
                                         Haptics.tap()
                                         let next = ws.homeFouls + 1
                                         ws.homeFouls = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["home_fouls": next])
                                     }
-                                    ProHudButton(icon: "arrow.counterclockwise.circle.fill", title: "ПОВТОР", activeColor: .purple.opacity(0.85)) {
+                                    ProHudButton(icon: "arrow.counterclockwise", title: "5с", activeColor: .purple.opacity(0.8)) {
+                                        Haptics.heavy()
+                                        ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 5, "aspect": "16:9", "tag": "HIGHLIGHT"])
+                                    }
+                                    ProHudButton(icon: "arrow.counterclockwise.circle.fill", title: "12с", activeColor: .purple.opacity(0.88)) {
                                         Haptics.heavy()
                                         ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "HIGHLIGHT"])
+                                    }
+                                    ProHudButton(icon: "clock.arrow.circlepath", title: "20с", activeColor: .purple.opacity(0.75)) {
+                                        Haptics.heavy()
+                                        ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 20, "aspect": "16:9", "tag": "HIGHLIGHT"])
                                     }
                                 }
                             }
@@ -689,9 +769,16 @@ struct ContentView: View {
                                 ProHudButton(
                                     icon: "slider.horizontal.3",
                                     title: "Пульт",
-                                    activeColor: .blue.opacity(0.82)
+                                    activeColor: showMiniConsole || appMode == "console" ? .green.opacity(0.85) : .blue.opacity(0.82)
                                 ) {
-                                    showStudioSheet = true
+                                    Haptics.tap()
+                                    if appMode == "console" {
+                                        appMode = "hybrid"
+                                        camera.resumeSession()
+                                        showMiniConsole = true
+                                    } else {
+                                        withAnimation(.spring(duration: 0.25)) { showMiniConsole.toggle() }
+                                    }
                                 }
                                 ProHudButton(
                                     icon: "grid",
@@ -730,6 +817,9 @@ struct ContentView: View {
                 ws.connect()
             }
         }
+        .sheet(isPresented: $showRecordingsSheet) {
+            RecordingsView()
+        }
         .sheet(isPresented: $showStudioSheet) {
             StudioSheetView(
                 serverHost: ws.serverHost,
@@ -741,6 +831,36 @@ struct ContentView: View {
         .sheet(isPresented: $showConnectSheet) {
             NavigationStack {
                 Form {
+                    Section("Режим работы телефона") {
+                        Picker("Режим", selection: $appMode) {
+                            Text("Камера").tag("camera")
+                            Text("Кам + Пульт").tag("hybrid")
+                            Text("Только пульт").tag("console")
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: appMode) { _, mode in
+                            if mode == "console" {
+                                camera.pauseSession()
+                                showMiniConsole = true
+                            } else {
+                                camera.resumeSession()
+                                if mode == "camera" { showMiniConsole = false }
+                                if mode == "hybrid" { showMiniConsole = true }
+                            }
+                        }
+                        Button {
+                            showConnectSheet = false
+                            showRecordingsSheet = true
+                        } label: {
+                            Label("📁 Открыть записи (MP4 / Фото)", systemImage: "film.stack")
+                        }
+                        Button {
+                            showConnectSheet = false
+                            showStudioSheet = true
+                        } label: {
+                            Label("🖥 Открыть ПК-версию (для iPad)", systemImage: "rectangle.on.rectangle")
+                        }
+                    }
                     Section("Control Plane (MixCam Control v0.1)") {
                         TextField("IP ПК / пульта", text: $ws.serverHost)
                             .keyboardType(.URL)

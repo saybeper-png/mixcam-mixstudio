@@ -95,6 +95,7 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var estimatedTempC: Double = 34.0
     @Published var currentMatchId: String?
     @Published var lastRecordingSummary: String?
+    @Published var lastRecordingSavedMB: Double?
     @Published var srtBytesSent: Int64 = 0
     @Published var currentBitrateMbps: Double = 6.0
     @Published var srtStatusMessage: String = "SRT: Ожидание"
@@ -538,6 +539,23 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    func pauseSession() {
+        sessionQueue.async { [weak self] in
+            guard let self, self.session.isRunning else { return }
+            self.session.stopRunning()
+            Task { @MainActor in self.isSessionRunning = false }
+        }
+    }
+
+    func resumeSession() {
+        sessionQueue.async { [weak self] in
+            guard let self, !self.session.isRunning else { return }
+            self.session.startRunning()
+            let running = self.session.isRunning
+            Task { @MainActor in self.isSessionRunning = running }
+        }
+    }
+
     func stopRecording() {
         pipelineState.isRecording = false
         isRecording = false
@@ -548,8 +566,9 @@ final class CameraManager: NSObject, ObservableObject {
         Task {
             if let info = try? await rec.stop() {
                 await MainActor.run {
-                    let prefix = String(info.sha256Hex.prefix(12))
-                    self.lastRecordingSummary = "\(info.fileURL.lastPathComponent) · \(info.bytesWritten / 1024) KB · sha256:\(prefix)"
+                    let mb = Double(info.bytesWritten) / (1024.0 * 1024.0)
+                    self.lastRecordingSavedMB = max(0.1, mb)
+                    self.lastRecordingSummary = String(format: "✓ Сохранено: %.1f МБ", max(0.1, mb))
                 }
             }
         }

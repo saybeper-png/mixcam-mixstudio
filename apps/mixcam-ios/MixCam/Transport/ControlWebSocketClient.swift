@@ -15,6 +15,8 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
     @Published var awayScore: Int = 0
     @Published var homeFouls: Int = 0
     @Published var awayFouls: Int = 0
+    @Published var period: Int = 1
+    @Published var clockRunning: Bool = false
     @Published var chatOverlayMessages: [String] = []
 
     var onTallyChanged: (@Sendable (TallyState, Bool) -> Void)?
@@ -153,6 +155,8 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
             if let as_ = payload["away_score"] as? Int { self.awayScore = as_ }
             if let hf = payload["home_fouls"] as? Int { self.homeFouls = hf }
             if let af = payload["away_fouls"] as? Int { self.awayFouls = af }
+            if let p = payload["period"] as? Int { self.period = p }
+            if let cr = payload["clock_running"] as? Bool { self.clockRunning = cr }
         }
     }
 
