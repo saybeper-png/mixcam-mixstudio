@@ -45,7 +45,12 @@ class ControlWsClient(
     var onConnectionChanged: ((Boolean, String) -> Unit)? = null
     var onProtocolError: ((Int, String) -> Unit)? = null
     var onIntercomAudio: ((ByteArray) -> Unit)? = null
+    var onScoreUpdated: ((Int?, Int?, Int?, Int?) -> Unit)? = null
     var telemetryProvider: (() -> AndroidTelemetry?)? = null
+
+    fun sendQuickCommand(type: String, payload: JSONObject) {
+        sendEnvelope(type, payload)
+    }
 
     fun connect() {
         if (token.isBlank()) {
@@ -67,6 +72,7 @@ class ControlWsClient(
                 onConnectionChanged?.invoke(true, "WS: Онлайн ($scheme)")
                 sendRegister()
                 startTelemetryLoop()
+                fetchInitialState()
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
@@ -189,6 +195,34 @@ class ControlWsClient(
         })
     }
 
+    private fun fetchInitialState() {
+        if (token.isBlank()) return
+        val scheme = if (useTls) "https" else "http"
+        val req = Request.Builder()
+            .url("$scheme://$host:$port/api/state")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .build()
+        httpClient.newCall(req).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {}
+            override fun onResponse(call: okhttp3.Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) return
+                    val body = res.body?.string() ?: return
+                    val score = runCatching { JSONObject(body).optJSONObject("score") }.getOrNull() ?: return
+                    dispatchScorePayload(score)
+                }
+            }
+        })
+    }
+
+    private fun dispatchScorePayload(payload: JSONObject) {
+        val hs = if (payload.has("home_score")) payload.optInt("home_score") else null
+        val as_ = if (payload.has("away_score")) payload.optInt("away_score") else null
+        val hf = if (payload.has("home_fouls")) payload.optInt("home_fouls") else null
+        val af = if (payload.has("away_fouls")) payload.optInt("away_fouls") else null
+        handler.post { onScoreUpdated?.invoke(hs, as_, hf, af) }
+    }
+
     private fun stopTelemetryLoop() {
         telemetryRunnable?.let { handler.removeCallbacks(it) }
         telemetryRunnable = null
@@ -243,6 +277,10 @@ class ControlWsClient(
                         val durationMs = payload.optLong("duration_ms", 4000L)
                         if (cueText.isNotBlank()) onCameraCue?.invoke(cueText, durationMs)
                     }
+                }
+                "score.update" -> dispatchScorePayload(payload)
+                "state.snapshot" -> {
+                    payload.optJSONObject("score")?.let { dispatchScorePayload(it) }
                 }
             }
         }

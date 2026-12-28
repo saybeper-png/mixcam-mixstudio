@@ -140,7 +140,13 @@ struct ContentView: View {
     @State private var showQrScanner = false
     @State private var showGridGuides = false
     @State private var showMiniConsole = false
+    @State private var showManualWheel = false
+    @State private var manualParam: String = "ev"
+    @State private var manualEv: Double = 0.0
+    @State private var manualWb: Double = 5200.0
+    @State private var manualFocus: Double = 50.0
     @State private var hudHidden = false
+    @StateObject private var bonjour = BonjourDiscovery()
     @State private var focusPoint: CGPoint?
     @State private var pinchStartZoom: CGFloat = 1.0
     @State private var miniTransition: String = "CUT"
@@ -479,8 +485,76 @@ struct ContentView: View {
                             .background(showMiniConsole ? AnyShapeStyle(Color.green.opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial))
                             .foregroundStyle(.white)
                             .clipShape(Capsule())
+                            Button {
+                                withAnimation(.spring(duration: 0.25)) { showManualWheel.toggle() }
+                            } label: {
+                                Image(systemName: "dial.medium.fill")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .frame(minWidth: 34, minHeight: 30)
+                                    .background(showManualWheel ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.ultraThinMaterial))
+                                    .foregroundStyle(showManualWheel ? .black : .white)
+                                    .clipShape(Capsule())
+                            }
+                            Button {
+                                Haptics.tap()
+                                camera.isOrientationLocked.toggle()
+                                if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                                    let mask: UIInterfaceOrientationMask = camera.isOrientationLocked
+                                        ? (scene.interfaceOrientation.isLandscape ? .landscape : .portrait)
+                                        : [.portrait, .landscapeLeft, .landscapeRight]
+                                    scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+                                }
+                            } label: {
+                                Image(systemName: camera.isOrientationLocked ? "lock.rotation" : "arrow.up.left.and.down.right.magnifyingglass")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .frame(minWidth: 32, minHeight: 30)
+                                    .background(camera.isOrientationLocked ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.ultraThinMaterial))
+                                    .foregroundStyle(.white)
+                                    .clipShape(Capsule())
+                            }
                         }
                         .padding(.bottom, 2)
+
+                        if showManualWheel {
+                            VStack(spacing: 6) {
+                                HStack(spacing: 6) {
+                                    ForEach(["ev", "wb", "focus"], id: \.self) { p in
+                                        Button(p == "ev" ? "EV" : p == "wb" ? "WB (K)" : "FOCUS") {
+                                            manualParam = p
+                                        }
+                                        .font(.system(size: 10, weight: .bold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(manualParam == p ? Color.yellow : Color.black.opacity(0.6))
+                                        .foregroundStyle(manualParam == p ? .black : .white)
+                                        .clipShape(Capsule())
+                                    }
+                                    Spacer()
+                                    Text(manualParam == "ev" ? String(format: "%+.1f", manualEv) : manualParam == "wb" ? "\(Int(manualWb))K" : "\(Int(manualFocus))%")
+                                        .font(.caption2.monospaced().bold())
+                                        .foregroundStyle(.yellow)
+                                }
+                                if manualParam == "ev" {
+                                    Slider(value: $manualEv, in: -2.0...2.0, step: 0.1)
+                                        .onChange(of: manualEv) { _, v in camera.applyRemoteControl(param: "ev", value: v) }
+                                } else if manualParam == "wb" {
+                                    Slider(value: $manualWb, in: 2800...7500, step: 100)
+                                        .onChange(of: manualWb) { _, v in camera.applyRemoteControl(param: "wb", value: v) }
+                                } else {
+                                    Slider(value: $manualFocus, in: 0...100, step: 1)
+                                        .onChange(of: manualFocus) { _, v in camera.applyRemoteControl(param: "focus", value: v) }
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(.white.opacity(0.18), lineWidth: 1)
+                            )
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 2)
+                        }
 
                         // Adaptive Glass Toolbar (2x4 Portrait, 1x8 Landscape)
                         GeometryReader { barGeo in
@@ -568,6 +642,7 @@ struct ContentView: View {
         }
         .onAppear {
             camera.requestAndStart(fps: 60)
+            camera.refreshMicrophones()
             if !ws.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !ws.isConnected {
                 ws.connect()
             }
@@ -597,6 +672,33 @@ struct ContentView: View {
                             .keyboardType(.numberPad)
                         SecureField("SRT Пароль (publish pass)", text: $srtPassphrase)
                         Toggle("Использовать HEVC (H.265)", isOn: $useHevc)
+                    }
+                    Section("Микрофон") {
+                        Picker("Аудиовход", selection: Binding(
+                            get: { camera.selectedMicUid },
+                            set: { camera.selectMicrophone(uid: $0) }
+                        )) {
+                            ForEach(camera.availableMicrophones, id: \.uid) { mic in
+                                Text(mic.portName).tag(mic.uid)
+                            }
+                        }
+                        Button("↻ Обновить список микрофонов") {
+                            camera.refreshMicrophones()
+                        }
+                    }
+                    Section("Автопоиск MixStudio (Bonjour)") {
+                        Button(bonjour.isSearching ? "⏹ Остановить поиск" : "🔍 Найти MixStudio в Wi-Fi") {
+                            if bonjour.isSearching { bonjour.stop() } else { bonjour.start() }
+                        }
+                        ForEach(bonjour.services) { svc in
+                            Button("\(svc.name) (\(svc.host):\(svc.port))") {
+                                ws.serverHost = svc.host
+                                ws.port = svc.port
+                                ws.useTls = false
+                                ws.saveSettings()
+                                bonjour.stop()
+                            }
+                        }
                     }
                     Section {
                         Button("📷 Сканировать QR-инвайт") {

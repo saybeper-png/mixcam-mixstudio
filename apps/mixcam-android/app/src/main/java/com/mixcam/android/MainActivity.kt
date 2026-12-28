@@ -59,6 +59,10 @@ class MainActivity : ComponentActivity() {
     private var tallyState by mutableStateOf("OFF")
     private var isOledLock by mutableStateOf(false)
     private var showScopeGrid by mutableStateOf(false)
+    private var isOrientationLocked by mutableStateOf(false)
+    private var homeScore by mutableStateOf(0)
+    private var awayScore by mutableStateOf(0)
+    private var homeFouls by mutableStateOf(0)
     private var horizonDeg by mutableStateOf(0f)
     private var sensorManager: SensorManager? = null
     private val horizonListener = object : SensorEventListener {
@@ -177,6 +181,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            onScoreUpdated = { hs, as_, hf, _ ->
+                runOnUiThread {
+                    hs?.let { homeScore = it }
+                    as_?.let { awayScore = it }
+                    hf?.let { homeFouls = it }
+                }
+            }
             onCameraControl = { param, value ->
                 runOnUiThread {
                     captureService?.applyRemoteControl(param, value)
@@ -223,6 +234,26 @@ class MainActivity : ComponentActivity() {
                     showScopeGrid = showScopeGrid,
                     horizonDeg = horizonDeg,
                     onToggleScopeGrid = { showScopeGrid = !showScopeGrid },
+                    isOrientationLocked = isOrientationLocked,
+                    onToggleOrientationLock = {
+                        isOrientationLocked = !isOrientationLocked
+                        requestedOrientation = if (isOrientationLocked) {
+                            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                        } else {
+                            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        }
+                    },
+                    homeScore = homeScore,
+                    awayScore = awayScore,
+                    homeFouls = homeFouls,
+                    onQuickCommand = { type, payload ->
+                        if (type == "score.update") {
+                            if (payload.has("home_score")) homeScore = payload.optInt("home_score")
+                            if (payload.has("away_score")) awayScore = payload.optInt("away_score")
+                            if (payload.has("home_fouls")) homeFouls = payload.optInt("home_fouls")
+                        }
+                        wsClient.sendQuickCommand(type, payload)
+                    },
                     wsConnected = wsConnected,
                     pipelineRunning = pipelineRunning,
                     aeAfLocked = aeAfLocked,
@@ -340,6 +371,12 @@ private fun MixCamScreen(
     showScopeGrid: Boolean,
     horizonDeg: Float,
     onToggleScopeGrid: () -> Unit,
+    isOrientationLocked: Boolean,
+    onToggleOrientationLock: () -> Unit,
+    homeScore: Int,
+    awayScore: Int,
+    homeFouls: Int,
+    onQuickCommand: (String, org.json.JSONObject) -> Unit,
     wsConnected: Boolean,
     pipelineRunning: Boolean,
     aeAfLocked: Boolean,
@@ -369,6 +406,9 @@ private fun MixCamScreen(
         else -> Color.DarkGray
     }
     var showStudioConsole by remember { mutableStateOf(false) }
+    var showMiniConsole by remember { mutableStateOf(false) }
+    var miniTransition by remember { mutableStateOf("CUT") }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     Box(
         modifier = Modifier
@@ -506,17 +546,115 @@ private fun MixCamScreen(
                         label = { Text("Токен / QR-ссылка (mixcam:// или JSON)") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (showMiniConsole) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .padding(8.dp)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                (1..4).forEach { camSlot ->
+                                    Button(
+                                        onClick = {
+                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                            val dur = if (miniTransition == "MIX") 500 else 0
+                                            onQuickCommand(
+                                                "scene.switch",
+                                                org.json.JSONObject()
+                                                    .put("scene_id", "cam${camSlot}_main")
+                                                    .put("transition", miniTransition)
+                                                    .put("dur_ms", dur)
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("К$camSlot", maxLines = 1)
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        miniTransition = if (miniTransition == "CUT") "MIX" else "CUT"
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(miniTransition, maxLines = 1)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        onQuickCommand("score.update", org.json.JSONObject().put("home_score", homeScore + 1))
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("ДОМ+$homeScore", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        onQuickCommand("score.update", org.json.JSONObject().put("away_score", awayScore + 1))
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("ГОС+$awayScore", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        onQuickCommand("score.update", org.json.JSONObject().put("home_fouls", homeFouls + 1))
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("ФОЛ:$homeFouls", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        val sNum = (slot.toIntOrNull() ?: 3).coerceIn(1, 9)
+                                        onQuickCommand(
+                                            "replay.trigger",
+                                            org.json.JSONObject()
+                                                .put("slot", sNum)
+                                                .put("window_sec", 12)
+                                                .put("aspect", "16:9")
+                                                .put("tag", "HIGHLIGHT")
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("ПОВТОР", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("WSS", color = Color.LightGray)
                         Switch(checked = useTls, onCheckedChange = onTlsChange)
                         Text("HEVC", color = Color.LightGray)
                         Switch(checked = useHevcTier1, onCheckedChange = onHevcChange)
-                        Button(onClick = onTogglePipeline) { Text(if (pipelineRunning) "Стоп CAM" else "Старт CAM") }
-                        Button(onClick = onToggleAeAf) { Text(if (aeAfLocked) "AE/AF: LOCK" else "AE/AF: AUTO") }
-                        Button(onClick = onToggleWs) { Text(if (wsConnected) "Откл. WS" else "Подкл. WS") }
-                        Button(onClick = onToggleOled) { Text("OLED") }
-                        Button(onClick = { showStudioConsole = true }) { Text("🎛 Пульт") }
-                        Button(onClick = onToggleScopeGrid) { Text(if (showScopeGrid) "Сетка: ВКЛ" else "Сетка") }
+                        Button(onClick = {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            showMiniConsole = !showMiniConsole
+                        }) { Text(if (showMiniConsole) "✕ Мини" else "⚡ Мини", maxLines = 1) }
+                        Button(onClick = {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            onToggleOrientationLock()
+                        }) { Text(if (isOrientationLocked) "🔒" else "↻", maxLines = 1) }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(onClick = {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            onTogglePipeline()
+                        }) { Text(if (pipelineRunning) "Стоп" else "LIVE", maxLines = 1) }
+                        Button(onClick = onToggleAeAf) { Text(if (aeAfLocked) "AE:LOCK" else "AE/AF", maxLines = 1) }
+                        Button(onClick = onToggleWs) { Text(if (wsConnected) "WS OK" else "WS", maxLines = 1) }
+                        Button(onClick = onToggleOled) { Text("OLED", maxLines = 1) }
+                        Button(onClick = { showStudioConsole = true }) { Text("🎛", maxLines = 1) }
+                        Button(onClick = onToggleScopeGrid) { Text(if (showScopeGrid) "Сетка✓" else "Сетка", maxLines = 1) }
                     }
                 }
             }

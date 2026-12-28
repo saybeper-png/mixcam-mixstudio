@@ -86,6 +86,9 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var audioLevelPct: Double = 0.0
     @Published var audioPeakPct: Double = 0.0
     @Published var recordingElapsedSec: Int = 0
+    @Published var isOrientationLocked = false
+    @Published var availableMicrophones: [AVAudioSessionPortDescription] = []
+    @Published var selectedMicUid: String = ""
     @Published var batteryPercent: Double = 100.0
     @Published var thermalLabel: String = "Норма"
     @Published var thermalWireState: String = "nominal"
@@ -266,6 +269,22 @@ final class CameraManager: NSObject, ObservableObject {
                 print("[MixCam] Ошибка блокировки AE/AF/AWB: \(error)")
             }
         }
+    }
+
+    func refreshMicrophones() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .videoRecording, options: [.allowBluetooth, .defaultToSpeaker])
+        availableMicrophones = session.availableInputs ?? []
+        if selectedMicUid.isEmpty, let first = availableMicrophones.first {
+            selectedMicUid = first.uid
+        }
+    }
+
+    func selectMicrophone(uid: String) {
+        let session = AVAudioSession.sharedInstance()
+        guard let target = (session.availableInputs ?? []).first(where: { $0.uid == uid }) else { return }
+        try? session.setPreferredInput(target)
+        selectedMicUid = target.uid
     }
 
     func setZoom(_ factor: CGFloat) {
