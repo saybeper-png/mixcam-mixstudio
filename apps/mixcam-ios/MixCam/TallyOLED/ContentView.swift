@@ -13,7 +13,6 @@ final class HorizonMonitor: ObservableObject {
         motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
             guard let g = data?.gravity else { return }
             let deg = atan2(g.x, -g.y) * 180.0 / .pi
-            // Normalize to [-90..90] around landscape/portrait axis
             let normalized = abs(deg) > 90 ? (deg > 0 ? deg - 180 : deg + 180) : deg
             Task { @MainActor in
                 self?.rollDeg = normalized
@@ -77,24 +76,41 @@ struct CameraPreviewLayer: UIViewRepresentable {
     }
 }
 
-private struct AdaptiveToolbarButton: View {
+private struct ProHudButton: View {
+    let icon: String
     let title: String
-    var tint: Color = .black.opacity(0.75)
+    var activeColor: Color? = nil
+    var foreground: Color = .white
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.caption.bold())
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 36)
-                .padding(.horizontal, 4)
+            VStack(spacing: 2) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .foregroundStyle(foreground)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.horizontal, 4)
+            .background {
+                if let activeColor {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(activeColor)
+                } else {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(.white.opacity(activeColor == nil ? 0.18 : 0.35), lineWidth: 1)
+            )
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.roundedRectangle(radius: 10))
-        .tint(tint)
+        .buttonStyle(.plain)
     }
 }
 
@@ -106,6 +122,7 @@ struct ContentView: View {
     @State private var showQrScanner = false
     @State private var showGridGuides = false
     @State private var showMiniConsole = false
+    @State private var hudHidden = false
     @State private var focusPoint: CGPoint?
     @State private var pinchStartZoom: CGFloat = 1.0
     @State private var miniHomeScore: Int = 0
@@ -179,6 +196,10 @@ struct ContentView: View {
                                 }
                         )
                         .onTapGesture(coordinateSpace: .local) { loc in
+                            if hudHidden {
+                                withAnimation(.easeOut(duration: 0.2)) { hudHidden = false }
+                                return
+                            }
                             let nx = max(0, min(1, loc.x / max(1, previewGeo.size.width)))
                             let ny = max(0, min(1, loc.y / max(1, previewGeo.size.height)))
                             camera.focusAt(normalizedPoint: CGPoint(x: ny, y: 1.0 - nx))
@@ -190,7 +211,7 @@ struct ContentView: View {
                         }
 
                     if let fp = focusPoint {
-                        Rectangle()
+                        RoundedRectangle(cornerRadius: 6)
                             .stroke(Color.yellow, lineWidth: 2)
                             .frame(width: 64, height: 64)
                             .position(fp)
@@ -198,6 +219,14 @@ struct ContentView: View {
                     }
                 }
                 .ignoresSafeArea()
+
+                // Full-screen Tally border (visible peripherally on PGM/PVW)
+                if camera.tallyState != .off {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(tallyColor, lineWidth: camera.tallyState == .pgm ? 5 : 4)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
 
                 if showGridGuides {
                     GeometryReader { geo in
@@ -212,19 +241,16 @@ struct ContentView: View {
                         }
                         .stroke(.yellow.opacity(0.45), lineWidth: 1)
 
-                        // 80% Safe Title margin (Zebra/Broadcast guide)
                         Rectangle()
                             .stroke(.cyan.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                             .frame(width: w * 0.8, height: h * 0.8)
                             .position(x: w / 2, y: h / 2)
 
-                        // 90% Safe Action margin
                         Rectangle()
                             .stroke(.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
                             .frame(width: w * 0.9, height: h * 0.9)
                             .position(x: w / 2, y: h / 2)
 
-                        // Live Gyroscope Horizon Level
                         ZStack {
                             Capsule()
                                 .fill(levelOk ? Color.green : Color.orange)
@@ -246,47 +272,69 @@ struct ContentView: View {
                     .onDisappear { horizon.stop() }
                 }
 
-                VStack {
-                    HStack(spacing: 8) {
+                VStack(spacing: 6) {
+                    // Top Glass Telemetry Bar
+                    HStack(spacing: 7) {
                         Text(camera.tallyState.rawValue)
-                            .font(.caption.bold())
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
+                            .font(.system(size: 11, weight: .black))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
                             .background(tallyColor)
                             .foregroundStyle(.white)
                             .clipShape(Capsule())
 
-                        Text("CFR \(camera.targetFPS)fps")
+                        Text("\(camera.targetFPS)p")
                         Text("\(Int(camera.estimatedTempC))°C")
                         Text("\(Int(camera.batteryPercent))%")
+                        if camera.isStreaming {
+                            Text(String(format: "%.1fM", camera.currentBitrateMbps))
+                                .foregroundStyle(.cyan)
+                        }
                         // Live Microphone VU-bar
                         ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.2)).frame(width: 34, height: 6)
+                            Capsule().fill(.white.opacity(0.22)).frame(width: 34, height: 6)
                             Capsule()
                                 .fill(camera.audioLevelPct > 85 ? Color.red : camera.audioLevelPct > 60 ? Color.yellow : Color.green)
                                 .frame(width: max(2, 34 * CGFloat(camera.audioLevelPct / 100.0)), height: 6)
                         }
-                        if camera.isStreaming {
-                            Text("SRT \(camera.srtBytesSent / 1024)KB")
-                                .foregroundStyle(.cyan)
-                        }
                         if camera.isRecording {
-                            Text("REC")
-                                .foregroundStyle(.red)
-                                .bold()
+                            Circle().fill(.red).frame(width: 8, height: 8)
                         }
                         Spacer(minLength: 4)
-                        Text(ws.isConnected ? "WS OK (\(Int(ws.measuredRttMs))ms)" : ws.lastStatus)
+                        Button {
+                            withAnimation(.easeOut(duration: 0.2)) { hudHidden.toggle() }
+                        } label: {
+                            Image(systemName: hudHidden ? "eye.slash.fill" : "eye.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        Image(systemName: ws.isConnected ? "wifi" : "wifi.slash")
+                            .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(ws.isConnected ? .green : .orange)
                     }
-                    .font(.caption.monospaced())
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
-                    .padding(10)
-                    .background(.black.opacity(0.62))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(.white.opacity(0.16), lineWidth: 1)
+                    )
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
+
+                    if let cue = camera.activeCueText {
+                        Text("РЕЖИССЁР: \(cue)")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(.yellow.opacity(0.92))
+                            .foregroundStyle(.black)
+                            .clipShape(Capsule())
+                    }
 
                     if let err = camera.permissionError {
                         Text(err)
@@ -296,144 +344,167 @@ struct ContentView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
 
-                    if let recSummary = camera.lastRecordingSummary {
-                        Text("fMP4: \(recSummary)")
-                            .font(.caption2.monospaced())
-                            .padding(6)
-                            .background(.black.opacity(0.65))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
+                    if !hudHidden {
+                        if let recSummary = camera.lastRecordingSummary {
+                            Text("fMP4: \(recSummary)")
+                                .font(.caption2.monospaced())
+                                .padding(6)
+                                .background(.black.opacity(0.6))
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
 
-                    Spacer()
+                        Spacer()
 
-                    if showMiniConsole {
-                        VStack(spacing: 6) {
-                            HStack(spacing: 6) {
-                                ForEach(1...4, id: \.self) { camSlot in
-                                    AdaptiveToolbarButton(title: "КАМ \(camSlot)", tint: camSlot == ws.slot ? .red.opacity(0.85) : .black.opacity(0.8)) {
-                                        ws.sendQuickCommand(type: "scene.switch", payload: ["scene_id": "cam\(camSlot)_main", "transition": "CUT", "dur_ms": 0])
+                        if showMiniConsole {
+                            VStack(spacing: 6) {
+                                HStack(spacing: 6) {
+                                    ForEach(1...4, id: \.self) { camSlot in
+                                        ProHudButton(
+                                            icon: "video.fill",
+                                            title: "КАМ \(camSlot)",
+                                            activeColor: camSlot == ws.slot ? .red.opacity(0.85) : nil
+                                        ) {
+                                            ws.sendQuickCommand(type: "scene.switch", payload: ["scene_id": "cam\(camSlot)_main", "transition": "CUT", "dur_ms": 0])
+                                        }
+                                    }
+                                }
+                                HStack(spacing: 6) {
+                                    ProHudButton(icon: "soccerball", title: "ГОЛ (\(miniHomeScore))", activeColor: .green.opacity(0.82)) {
+                                        miniHomeScore += 1
+                                        ws.sendQuickCommand(type: "score.update", payload: ["home_score": miniHomeScore])
+                                    }
+                                    ProHudButton(icon: "exclamationmark.triangle.fill", title: "ФОЛ (\(miniHomeFouls))", activeColor: .orange.opacity(0.85)) {
+                                        miniHomeFouls += 1
+                                        ws.sendQuickCommand(type: "score.update", payload: ["home_fouls": miniHomeFouls])
+                                    }
+                                    ProHudButton(icon: "arrow.counterclockwise.circle.fill", title: "ПОВТОР 12с", activeColor: .purple.opacity(0.85)) {
+                                        ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "HIGHLIGHT"])
                                     }
                                 }
                             }
-                            HStack(spacing: 6) {
-                                AdaptiveToolbarButton(title: "+1 ГОЛ (\(miniHomeScore))", tint: .green.opacity(0.85)) {
-                                    miniHomeScore += 1
-                                    ws.sendQuickCommand(type: "score.update", payload: ["home_score": miniHomeScore])
-                                }
-                                AdaptiveToolbarButton(title: "+1 ФОЛ (\(miniHomeFouls))", tint: .orange.opacity(0.85)) {
-                                    miniHomeFouls += 1
-                                    ws.sendQuickCommand(type: "score.update", payload: ["home_fouls": miniHomeFouls])
-                                }
-                                AdaptiveToolbarButton(title: "ПОВТОР 12с", tint: .purple.opacity(0.85)) {
-                                    ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "HIGHLIGHT"])
-                                }
-                            }
-                        }
-                        .padding(8)
-                        .background(.black.opacity(0.65))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .padding(.horizontal, 10)
-                    }
-
-                    // Lens zoom pills + Camera Flip + Native Mini-Console toggle
-                    HStack(spacing: 8) {
-                        ForEach([1.0, 2.0, 3.0], id: \.self) { z in
-                            let selected = abs(Double(camera.zoomFactor) - z) < 0.25
-                            Button(String(format: "%.0f×", z)) {
-                                camera.setZoom(CGFloat(z))
-                                pinchStartZoom = CGFloat(z)
-                            }
-                            .font(.caption2.bold())
+                            .padding(8)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(.white.opacity(0.18), lineWidth: 1)
+                            )
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(selected ? Color.yellow : Color.black.opacity(0.65))
-                            .foregroundStyle(selected ? .black : .white)
+                        }
+
+                        // Compact Zoom / Flip / Mini-Console Glass Pill
+                        HStack(spacing: 6) {
+                            ForEach([1.0, 2.0, 3.0], id: \.self) { z in
+                                let selected = abs(Double(camera.zoomFactor) - z) < 0.25
+                                Button(String(format: "%.0f×", z)) {
+                                    camera.setZoom(CGFloat(z))
+                                    pinchStartZoom = CGFloat(z)
+                                }
+                                .font(.system(size: 11, weight: .bold))
+                                .frame(minWidth: 34, minHeight: 30)
+                                .background(selected ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.ultraThinMaterial))
+                                .foregroundStyle(selected ? .black : .white)
+                                .clipShape(Capsule())
+                            }
+                            Button {
+                                camera.switchCameraPosition()
+                            } label: {
+                                Image(systemName: "arrow.triangle.2.circlepath.camera")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .frame(minWidth: 34, minHeight: 30)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .foregroundStyle(.white)
+                            }
+                            Button(showMiniConsole ? "✕ Мини" : "⚡ Мини") {
+                                withAnimation(.spring(duration: 0.25)) { showMiniConsole.toggle() }
+                            }
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 30)
+                            .background(showMiniConsole ? AnyShapeStyle(Color.green.opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial))
+                            .foregroundStyle(.white)
                             .clipShape(Capsule())
                         }
-                        Button {
-                            camera.switchCameraPosition()
-                        } label: {
-                            Image(systemName: "arrow.triangle.2.circlepath.camera")
-                                .font(.caption.bold())
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.black.opacity(0.65))
-                                .foregroundStyle(.white)
-                                .clipShape(Capsule())
-                        }
-                        Button(showMiniConsole ? "✕ Мини" : "⚡ Мини") {
-                            showMiniConsole.toggle()
-                        }
-                        .font(.caption2.bold())
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(showMiniConsole ? Color.green : Color.black.opacity(0.65))
-                        .foregroundStyle(.white)
-                        .clipShape(Capsule())
-                    }
-                    .padding(.bottom, 4)
+                        .padding(.bottom, 2)
 
-                    GeometryReader { barGeo in
-                        let isLandscape = barGeo.size.width > 560
-                        let columns = Array(
-                            repeating: GridItem(.flexible(), spacing: 6),
-                            count: isLandscape ? 8 : 4
-                        )
-                        LazyVGrid(columns: columns, spacing: 6) {
-                            AdaptiveToolbarButton(
-                                title: camera.isStreaming ? "Стоп SRT" : "SRT Live",
-                                tint: camera.isStreaming ? .red.opacity(0.85) : .blue.opacity(0.85)
-                            ) {
-                                if camera.isStreaming {
-                                    camera.stopStreaming()
-                                } else {
-                                    let profile: VideoCodecProfile = useHevc ? .hevc1080p60 : .h2641080p60
-                                    camera.startStreaming(
-                                        host: ws.serverHost,
-                                        port: srtPort,
-                                        slot: ws.slot,
-                                        passphrase: srtPassphrase,
-                                        profile: profile
-                                    )
+                        // Adaptive Glass Toolbar (2x4 Portrait, 1x8 Landscape)
+                        GeometryReader { barGeo in
+                            let isLandscape = barGeo.size.width > 560
+                            let columns = Array(
+                                repeating: GridItem(.flexible(), spacing: 6),
+                                count: isLandscape ? 8 : 4
+                            )
+                            LazyVGrid(columns: columns, spacing: 6) {
+                                ProHudButton(
+                                    icon: "dot.radiowaves.left.and.right",
+                                    title: camera.isStreaming ? "СТОП" : "LIVE",
+                                    activeColor: camera.isStreaming ? .red.opacity(0.88) : .blue.opacity(0.85)
+                                ) {
+                                    if camera.isStreaming {
+                                        camera.stopStreaming()
+                                    } else {
+                                        let profile: VideoCodecProfile = useHevc ? .hevc1080p60 : .h2641080p60
+                                        camera.startStreaming(
+                                            host: ws.serverHost,
+                                            port: srtPort,
+                                            slot: ws.slot,
+                                            passphrase: srtPassphrase,
+                                            profile: profile
+                                        )
+                                    }
+                                }
+                                ProHudButton(
+                                    icon: camera.isRecording ? "stop.circle.fill" : "record.circle",
+                                    title: camera.isRecording ? "СТОП" : "REC",
+                                    activeColor: camera.isRecording ? .red.opacity(0.88) : nil
+                                ) {
+                                    if camera.isRecording { camera.stopRecording() }
+                                    else { camera.startRecording(matchId: camera.currentMatchId) }
+                                }
+                                ProHudButton(
+                                    icon: camera.isAeAfLocked ? "lock.fill" : "lock.open",
+                                    title: "AE/AF",
+                                    activeColor: camera.isAeAfLocked ? .yellow.opacity(0.88) : nil,
+                                    foreground: camera.isAeAfLocked ? .black : .white
+                                ) {
+                                    camera.toggleExposureFocusLock()
+                                }
+                                ProHudButton(icon: "moon.fill", title: "OLED") {
+                                    camera.setOledLockMode(true)
+                                }
+                                ProHudButton(
+                                    icon: "slider.horizontal.3",
+                                    title: "Пульт",
+                                    activeColor: .blue.opacity(0.82)
+                                ) {
+                                    showStudioSheet = true
+                                }
+                                ProHudButton(
+                                    icon: "grid",
+                                    title: "Сетка",
+                                    activeColor: showGridGuides ? .green.opacity(0.8) : nil
+                                ) {
+                                    showGridGuides.toggle()
+                                }
+                                ProHudButton(icon: "gearshape.fill", title: "Настр.") {
+                                    showConnectSheet = true
+                                }
+                                ProHudButton(
+                                    icon: ws.isConnected ? "wifi" : "wifi.slash",
+                                    title: ws.isConnected ? "WS OK" : "WS",
+                                    activeColor: ws.isConnected ? .green.opacity(0.75) : .orange.opacity(0.78)
+                                ) {
+                                    if ws.isConnected { ws.disconnect() }
+                                    else if ws.token.isEmpty { showConnectSheet = true }
+                                    else { ws.connect() }
                                 }
                             }
-                            AdaptiveToolbarButton(
-                                title: camera.isRecording ? "Стоп REC" : "REC fMP4",
-                                tint: camera.isRecording ? .red.opacity(0.85) : .black.opacity(0.75)
-                            ) {
-                                if camera.isRecording { camera.stopRecording() }
-                                else { camera.startRecording(matchId: camera.currentMatchId) }
-                            }
-                            AdaptiveToolbarButton(
-                                title: "AE/AF: \(camera.isAeAfLocked ? "ВКЛ" : "ВЫКЛ")"
-                            ) {
-                                camera.toggleExposureFocusLock()
-                            }
-                            AdaptiveToolbarButton(title: "OLED") {
-                                camera.setOledLockMode(true)
-                            }
-                            AdaptiveToolbarButton(
-                                title: "🎛 Пульт",
-                                tint: .blue.opacity(0.85)
-                            ) {
-                                showStudioSheet = true
-                            }
-                            AdaptiveToolbarButton(title: showGridGuides ? "Сетка: ВКЛ" : "Сетка") {
-                                showGridGuides.toggle()
-                            }
-                            AdaptiveToolbarButton(title: "Настройки") {
-                                showConnectSheet = true
-                            }
-                            AdaptiveToolbarButton(title: ws.isConnected ? "Откл. WS" : "Подкл. WS") {
-                                if ws.isConnected { ws.disconnect() }
-                                else if ws.token.isEmpty { showConnectSheet = true }
-                                else { ws.connect() }
-                            }
+                            .padding(.horizontal, 10)
                         }
-                        .padding(.horizontal, 10)
+                        .frame(height: 98)
+                        .padding(.bottom, 6)
+                    } else {
+                        Spacer()
                     }
-                    .frame(height: 86)
-                    .padding(.bottom, 10)
                 }
             }
         }
@@ -457,7 +528,7 @@ struct ContentView: View {
                     Section("Control Plane (MixCam Control v0.1)") {
                         TextField("IP ПК / пульта", text: $ws.serverHost)
                             .keyboardType(.URL)
-                        TextField("Порт (8443 WSS / 8080 WS)", value: $ws.port, format: .number)
+                        TextField("Порт (8080 WS / 8443 WSS)", value: $ws.port, format: .number)
                             .keyboardType(.numberPad)
                         Stepper("Слот камеры: \(ws.slot)", value: $ws.slot, in: 1...9)
                         Toggle("Использовать TLS (wss://)", isOn: $ws.useTls)
