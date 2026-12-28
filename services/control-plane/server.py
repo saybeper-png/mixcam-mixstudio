@@ -468,6 +468,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         require_principal(request, "events_read")
         return JSONResponse({"events": store.list_events(match_id, limit=limit)})
 
+    chat_messages: list[dict[str, Any]] = []
+
+    @app.get("/api/chat/messages")
+    async def get_chat_messages(request: Request) -> JSONResponse:
+        require_principal(request, "state_read")
+        return JSONResponse({"messages": list(chat_messages[-50:])})
+
+    @app.post("/api/chat/ingest")
+    async def ingest_chat_message(request: Request) -> JSONResponse:
+        require_principal(request, "state_read")
+        body = await request.json()
+        author = str(body.get("author", "@viewer")).strip()[:48] or "@viewer"
+        text = str(body.get("text", "")).strip()[:280]
+        platform = str(body.get("platform", "manual")).strip().lower()[:16] or "manual"
+        if not text:
+            raise HTTPException(status_code=400, detail="EMPTY_TEXT")
+        item = {
+            "id": uuid.uuid4().hex[:10],
+            "author": author,
+            "text": text,
+            "platform": platform,
+            "ts_ms": now_ms(),
+        }
+        chat_messages.append(item)
+        if len(chat_messages) > 50:
+            del chat_messages[:-50]
+        return JSONResponse({"status": "ok", "message": item})
+
     @app.get("/api/audit")
     async def get_audit(
         request: Request,

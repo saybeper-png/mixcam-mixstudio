@@ -18,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.mixcam.android.capture.Camera2CfrController
 import com.mixcam.android.capture.MediaCodecCfrEncoder
+import com.mixcam.android.core.AbrController
 import com.mixcam.android.core.FinalizedSegmentInfo
 import com.mixcam.android.core.VideoCodecProfile
 import com.mixcam.android.recording.FragmentedMp4Recorder
@@ -38,6 +39,7 @@ class CameraCaptureService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private lateinit var cameraController: Camera2CfrController
     private val encoder = MediaCodecCfrEncoder()
+    private val abr = AbrController(initialBitrateBps = 6_000_000)
     private lateinit var recorder: FragmentedMp4Recorder
     private var srtTransport: SrtTransportAdapter? = null
 
@@ -47,6 +49,7 @@ class CameraCaptureService : Service() {
         private set
     @Volatile var isStreaming: Boolean = false
         private set
+    @Volatile var latestRttMs: Double = 20.0
     @Volatile var lastFinalizedSegments: List<FinalizedSegmentInfo> = emptyList()
         private set
     private var activeProfile: VideoCodecProfile = VideoCodecProfile.H264_1080P60
@@ -173,6 +176,12 @@ class CameraCaptureService : Service() {
         }
 
         val fpsStats = cameraController.readFpsStats()
+        if (isStreaming) {
+            abr.update(rttMs = latestRttMs, fpsDrop = fpsStats.fpsDropPct)?.let { newBps ->
+                encoder.updateBitrate(newBps)
+                updateStatus("SRT ABR: ${"%.1f".format(newBps / 1_000_000.0)} Mbps")
+            }
+        }
         return AndroidTelemetry(
             fpsAvg = fpsStats.fpsAvg,
             fpsDrop = fpsStats.fpsDropPct,

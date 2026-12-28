@@ -51,8 +51,11 @@ struct MixCamApp: App {
                             cameraManager.showCue(text: text, durationMs: durationMs)
                         }
                     }
-                    wsClient.telemetryProvider = { [weak cameraManager] in
-                        cameraManager?.currentTelemetry()
+                    wsClient.telemetryProvider = { [weak cameraManager, weak wsClient] in
+                        if let rtt = wsClient?.measuredRttMs {
+                            cameraManager?.updateNetworkRtt(rtt)
+                        }
+                        return cameraManager?.currentTelemetry()
                     }
                 }
                 .onDisappear {

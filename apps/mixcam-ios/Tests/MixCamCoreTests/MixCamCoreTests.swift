@@ -64,4 +64,21 @@ final class MixCamCoreTests: XCTestCase {
         XCTAssertTrue(str.contains("streamid=publish:cam2:publisher:secret"))
         XCTAssertTrue(str.contains("latency=150000"))
     }
+
+    func testAbrControllerStepsDownAndRecoversWithHysteresis() {
+        var abr = AbrController(initialBitrateBps: 6_000_000)
+        XCTAssertEqual(abr.currentBitrateBps, 6_000_000)
+
+        // High RTT triggers immediate step-down to 4 Mbps
+        let down1 = abr.update(rttMs: 150.0, fpsDrop: 0.0)
+        XCTAssertEqual(down1, 4_000_000)
+        XCTAssertEqual(abr.currentBitrateBps, 4_000_000)
+
+        // First 4 stable ticks do not flap bitrate up
+        for _ in 0..<4 {
+            XCTAssertNil(abr.update(rttMs: 18.0, fpsDrop: 0.0))
+        }
+        // 5th consecutive stable tick recovers bitrate to 6 Mbps
+        XCTAssertEqual(abr.update(rttMs: 18.0, fpsDrop: 0.0), 6_000_000)
+    }
 }

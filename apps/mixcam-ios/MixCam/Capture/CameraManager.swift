@@ -88,9 +88,13 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var currentMatchId: String?
     @Published var lastRecordingSummary: String?
     @Published var srtBytesSent: Int64 = 0
+    @Published var currentBitrateMbps: Double = 6.0
     @Published var srtStatusMessage: String = "SRT: Ожидание"
     @Published var activeCueText: String?
     @Published var permissionError: String?
+
+    private var abr = AbrController(initialBitrateBps: 6_000_000)
+    private var latestRttMs: Double = 20.0
 
     nonisolated let session = AVCaptureSession()
     private nonisolated(unsafe) var videoDevice: AVCaptureDevice?
@@ -380,6 +384,10 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    func updateNetworkRtt(_ rttMs: Double) {
+        latestRttMs = max(0.0, rttMs)
+    }
+
     private func startStatsTimer() {
         statsTimer?.invalidate()
         let transport = self.srtTransport
@@ -387,7 +395,17 @@ final class CameraManager: NSObject, ObservableObject {
             Task {
                 let snap = await transport.statsSnapshot()
                 await MainActor.run {
-                    self?.srtBytesSent = snap.sentBytes
+                    guard let self else { return }
+                    self.srtBytesSent = snap.sentBytes
+                    if self.isStreaming {
+                        let fpsSnap = self.pipelineState.snapshotFps()
+                        if let nextBps = self.abr.update(rttMs: self.latestRttMs, fpsDrop: fpsSnap.drop) {
+                            self.videoEncoder.updateBitrate(bps: nextBps)
+                            let mbps = Double(nextBps) / 1_000_000.0
+                            self.currentBitrateMbps = mbps
+                            self.srtStatusMessage = String(format: "SRT ABR: %.1f Mbps", mbps)
+                        }
+                    }
                 }
             }
         }

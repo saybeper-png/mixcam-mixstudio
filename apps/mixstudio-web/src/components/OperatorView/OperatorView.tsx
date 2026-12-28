@@ -1291,6 +1291,32 @@ export function OperatorView(props: OperatorViewProps) {
             </button>
             <button
               className="btn-sm"
+              style={{ fontSize: 10, borderColor: "#38bdf8", color: "#bae6fd" }}
+              onClick={async () => {
+                if (!props.token) return;
+                try {
+                  const res = await fetch(`${props.apiBase}/api/chat/messages`, {
+                    headers: { Authorization: `Bearer ${props.token}` },
+                  });
+                  if (!res.ok) return;
+                  const data = await res.json();
+                  const incoming = (data.messages ?? []) as Array<{ author: string; text: string }>;
+                  if (incoming.length > 0) {
+                    setSocialQueue(incoming.slice(-8).map((m) => ({ author: m.author, text: m.text })));
+                    props.onShowToast("ЧАТ ОБНОВЛЁН", `Загружено сообщений: ${incoming.length}`);
+                  } else {
+                    props.onShowToast("ЧАТ ПУСТ", "Шлите POST /api/chat/ingest");
+                  }
+                } catch {
+                  props.onShowToast("ОШИБКА ЧАТА", "Control Plane недоступен");
+                }
+              }}
+              title="Загрузить живые комментарии из /api/chat/messages (YouTube/VK/TG webhook)"
+            >
+              ↻ API
+            </button>
+            <button
+              className="btn-sm"
               style={{
                 fontSize: 10,
                 background: socialActive ? "#b91c1c" : "#15803d",
