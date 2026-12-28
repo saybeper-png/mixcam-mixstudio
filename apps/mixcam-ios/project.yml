@@ -7,6 +7,13 @@ options:
 settings:
   SWIFT_VERSION: "5.10"
   TARGETED_DEVICE_FAMILY: "1,2"
+packages:
+  LiveKit:
+    url: https://github.com/livekit/client-sdk-swift.git
+    from: "2.0.0"
+  HaishinKit:
+    url: https://github.com/HaishinKit/HaishinKit.swift.git
+    from: "2.0.0"
 targets:
   MixCam:
     type: application
@@ -15,6 +22,13 @@ targets:
       - path: MixCam
         excludes:
           - Info.plist
+    dependencies:
+      - package: LiveKit
+        product: LiveKit
+      - package: HaishinKit
+        product: HaishinKit
+      - package: HaishinKit
+        product: SRTHaishinKit
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.mixcam.ios
       GENERATE_INFOPLIST_FILE: false

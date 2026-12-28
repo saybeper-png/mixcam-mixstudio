@@ -67,6 +67,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,9 +88,11 @@ import androidx.core.content.ContextCompat
 import com.mixcam.android.capture.AudioLevelMonitor
 import com.mixcam.android.core.VideoCodecProfile
 import com.mixcam.android.transport.ControlWsClient
+import com.mixcam.android.transport.LiveKitIntercomClient
 import com.mixcam.android.transport.LocalHubServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
@@ -574,6 +577,8 @@ private fun MixCamScreen(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val liveKitClient = remember { LiveKitIntercomClient(context) }
     val borderColor = when (tallyState) {
         "PGM" -> Color.Red
         "PVW" -> Color.Green
@@ -583,6 +588,7 @@ private fun MixCamScreen(
     var showMiniConsole by remember { mutableStateOf(appMode != "camera") }
     var hudHidden by remember { mutableStateOf(false) }
     var showRecordingsDialog by remember { mutableStateOf(false) }
+    var showQrScannerDialog by remember { mutableStateOf(false) }
     var showSettingsFields by remember { mutableStateOf(false) }
     var showZebraAssist by remember { mutableStateOf(false) }
     var selectedZoom by remember { mutableStateOf(1f) }
@@ -884,27 +890,21 @@ private fun MixCamScreen(
                             modifier = Modifier
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    intercomToast = "Интерком: запрос LiveKit токена…"
-                                    val scheme = if (useTls) "https" else "http"
-                                    val urlStr = "$scheme://${host.trim()}:${port.trim()}/api/intercom/livekit-token?identity=cam$slot&room=mixcam"
-                                    Thread {
-                                        val msg = runCatching {
-                                            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                                                connectTimeout = 2500
-                                                readTimeout = 2500
-                                                if (token.isNotBlank()) {
-                                                    setRequestProperty("Authorization", "Bearer ${token.trim()}")
-                                                }
-                                            }
-                                            try {
-                                                if (conn.responseCode == 200) "🎙 LiveKit готов (cam$slot)"
-                                                else "Интерком: HTTP ${conn.responseCode}"
-                                            } finally {
-                                                conn.disconnect()
-                                            }
-                                        }.getOrElse { "Интерком: недоступен" }
-                                        intercomToast = msg
-                                    }.start()
+                                    scope.launch {
+                                        intercomToast = if (liveKitClient.isConnected) {
+                                            liveKitClient.disconnect()
+                                        } else {
+                                            intercomToast = "Подключение к LiveKit…"
+                                            liveKitClient.connect(
+                                                host = host,
+                                                port = port,
+                                                useTls = useTls,
+                                                authToken = token,
+                                                identity = "cam$slot",
+                                                roomName = "mixcam"
+                                            )
+                                        }
+                                    }
                                 }
                                 .padding(horizontal = 3.dp, vertical = 2.dp)
                         )
@@ -1075,6 +1075,13 @@ private fun MixCamScreen(
                                 Switch(checked = useTls, onCheckedChange = onTlsChange)
                                 Text("HEVC", color = Color.LightGray, fontSize = 12.sp)
                                 Switch(checked = useHevcTier1, onCheckedChange = onHevcChange)
+                                Button(
+                                    onClick = { showQrScannerDialog = true },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(30.dp)
+                                ) {
+                                    Text("📷 QR", fontSize = 11.sp)
+                                }
                                 Spacer(modifier = Modifier.weight(1f))
                                 TextButton(onClick = { showSettingsFields = false }) {
                                     Text("Скрыть")
@@ -1573,6 +1580,37 @@ private fun MixCamScreen(
                     }
                 }
             }
+        }
+
+        if (showQrScannerDialog) {
+            QrScannerDialog(
+                onQrScanned = { raw ->
+                    showQrScannerDialog = false
+                    val trimmed = raw.trim()
+                    if (trimmed.startsWith("mixcam://") || trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                        runCatching {
+                            val uri = android.net.Uri.parse(trimmed)
+                            uri.getQueryParameter("host")?.takeIf { it.isNotBlank() }?.let(onHostChange)
+                            uri.getQueryParameter("port")?.takeIf { it.isNotBlank() }?.let(onPortChange)
+                            uri.getQueryParameter("slot")?.takeIf { it.isNotBlank() }?.let(onSlotChange)
+                            val tok = uri.getQueryParameter("token") ?: trimmed
+                            onTokenChange(tok)
+                        }.onFailure { onTokenChange(trimmed) }
+                    } else if (trimmed.startsWith("{")) {
+                        runCatching {
+                            val obj = org.json.JSONObject(trimmed)
+                            obj.optString("host").takeIf { it.isNotBlank() }?.let(onHostChange)
+                            if (obj.has("port")) onPortChange(obj.getInt("port").toString())
+                            if (obj.has("slot")) onSlotChange(obj.getInt("slot").toString())
+                            obj.optString("token").takeIf { it.isNotBlank() }?.let(onTokenChange)
+                        }.onFailure { onTokenChange(trimmed) }
+                    } else {
+                        onTokenChange(trimmed)
+                    }
+                    lastSavedText = "QR применён ✓"
+                },
+                onDismiss = { showQrScannerDialog = false }
+            )
         }
 
         if (showRecordingsDialog) {

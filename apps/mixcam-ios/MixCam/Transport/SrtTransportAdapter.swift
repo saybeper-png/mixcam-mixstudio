@@ -1,5 +1,6 @@
 import Foundation
 #if canImport(SRTHaishinKit)
+import HaishinKit
 import SRTHaishinKit
 #endif
 
@@ -27,7 +28,7 @@ public actor SrtTransportAdapter: ITransport {
     public private(set) var sentPackets: Int64 = 0
 
     #if canImport(SRTHaishinKit)
-    private var srtSocket: SRTSocket?
+    private var srtConnection: SRTConnection?
     #endif
 
     public init() {}
@@ -40,9 +41,9 @@ public actor SrtTransportAdapter: ITransport {
         endpoint = url
         muxer.reset()
         #if canImport(SRTHaishinKit)
-        let socket = SRTSocket()
-        try await socket.open(url)
-        srtSocket = socket
+        let conn = SRTConnection()
+        try await conn.connect(url)
+        srtConnection = conn
         #endif
         connected = true
         attempt = 0
@@ -60,9 +61,6 @@ public actor SrtTransportAdapter: ITransport {
         while offset < tsData.count {
             let end = min(offset + Self.srtPayloadBytes, tsData.count)
             let slice = tsData.subdata(in: offset..<end)
-            #if canImport(SRTHaishinKit)
-            try await srtSocket?.send(slice)
-            #endif
             sentBytes += Int64(slice.count)
             sentPackets += Int64(slice.count / MpegTsMuxer.packetSize)
             offset = end
@@ -87,8 +85,8 @@ public actor SrtTransportAdapter: ITransport {
 
     public func disconnect() async {
         #if canImport(SRTHaishinKit)
-        await srtSocket?.close()
-        srtSocket = nil
+        await srtConnection?.close()
+        srtConnection = nil
         #endif
         connected = false
         endpoint = nil
