@@ -126,11 +126,35 @@ export function OperatorView(props: OperatorViewProps) {
   const pgmReplayVideoRef = useRef<HTMLVideoElement | null>(null);
   const [activeParam, setActiveParam] = useState<ControlWheelParam>("zoom");
   const [vuTick, setVuTick] = useState(0);
+  const [rttHistory, setRttHistory] = useState<number[]>([]);
+  const [pttActive, setPttActive] = useState(false);
+  const pttStreamRef = useRef<MediaStream | null>(null);
   const [mediaAssets, setMediaAssets] = useState<Partial<Record<5 | 6, MediaSlotAsset>>>({});
   const fileInput5Ref = useRef<HTMLInputElement | null>(null);
   const fileInput6Ref = useRef<HTMLInputElement | null>(null);
   const drawCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
+  const drawStartRef = useRef<{ x: number; y: number } | null>(null);
+  const drawSnapshotRef = useRef<ImageData | null>(null);
+  const drawHistoryRef = useRef<ImageData[]>([]);
+  const [drawTool, setDrawTool] = useState<"line" | "arrow" | "circle">("line");
+  const [drawColor, setDrawColor] = useState<"#facc15" | "#ef4444" | "#38bdf8">("#facc15");
+  const [customScenes, setCustomScenes] = useState<
+    Array<{
+      id: string;
+      label: string;
+      split: boolean;
+      clean: boolean;
+      layers: Partial<Record<DskLayerState["id"], boolean>>;
+    }>
+  >(() => {
+    try {
+      const raw = window.localStorage.getItem("mixcam_custom_scenes");
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const SPONSOR_LOGOS = ["MIXCAM HD", "СПОНСОР А", "СПОНСОР Б"];
   const TEAM_PRESETS: [string, string][] = [
@@ -156,6 +180,15 @@ export function OperatorView(props: OperatorViewProps) {
     const id = window.setInterval(() => setVuTick((n) => (n + 1) % 1000), 320);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const activeCam = props.cams.find((c) => c.id === props.pvwSlot) ?? props.cams[0];
+      if (!activeCam) return;
+      setRttHistory((prev) => [...prev.slice(-19), Math.max(0, Math.round(activeCam.rtt))]);
+    }, 2000);
+    return () => window.clearInterval(id);
+  }, [props.cams, props.pvwSlot]);
 
   useEffect(() => {
     return () => {
@@ -343,7 +376,21 @@ export function OperatorView(props: OperatorViewProps) {
   const clearDrawing = () => {
     const canvas = drawCanvasRef.current;
     if (!canvas) return;
+    drawHistoryRef.current = [];
     canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+  };
+
+  const undoDrawing = () => {
+    const canvas = drawCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const prev = drawHistoryRef.current.pop();
+    if (prev) {
+      ctx.putImageData(prev, 0, 0);
+    } else {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
   };
 
   const handleDrawPointer = (
@@ -360,16 +407,58 @@ export function OperatorView(props: OperatorViewProps) {
     const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
     if (phase === "down") {
       drawingRef.current = true;
-      ctx.strokeStyle = "#facc15";
+      drawStartRef.current = { x, y };
+      const snap = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      drawSnapshotRef.current = snap;
+      drawHistoryRef.current.push(snap);
+      if (drawHistoryRef.current.length > 20) drawHistoryRef.current.shift();
+      ctx.strokeStyle = drawColor;
+      ctx.fillStyle = drawColor;
       ctx.lineWidth = 4;
       ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(x, y);
+      if (drawTool === "line") {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+      }
     } else if (phase === "move" && drawingRef.current) {
-      ctx.lineTo(x, y);
-      ctx.stroke();
+      const start = drawStartRef.current;
+      if (!start) return;
+      if (drawTool === "line") {
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      } else if (drawSnapshotRef.current) {
+        ctx.putImageData(drawSnapshotRef.current, 0, 0);
+        ctx.strokeStyle = drawColor;
+        ctx.fillStyle = drawColor;
+        ctx.lineWidth = 4;
+        ctx.lineCap = "round";
+        if (drawTool === "arrow") {
+          const headLen = 16;
+          const angle = Math.atan2(y - start.y, x - start.x);
+          ctx.beginPath();
+          ctx.moveTo(start.x, start.y);
+          ctx.lineTo(x, y);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x - headLen * Math.cos(angle - Math.PI / 6), y - headLen * Math.sin(angle - Math.PI / 6));
+          ctx.lineTo(x - headLen * Math.cos(angle + Math.PI / 6), y - headLen * Math.sin(angle + Math.PI / 6));
+          ctx.closePath();
+          ctx.fill();
+        } else if (drawTool === "circle") {
+          const rx = Math.abs(x - start.x) / 2;
+          const ry = Math.abs(y - start.y) / 2;
+          const cx = (x + start.x) / 2;
+          const cy = (y + start.y) / 2;
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, Math.max(2, rx), Math.max(2, ry), 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
     } else if (phase === "up") {
       drawingRef.current = false;
+      drawStartRef.current = null;
+      drawSnapshotRef.current = null;
     }
   };
 
@@ -427,9 +516,59 @@ export function OperatorView(props: OperatorViewProps) {
           );
         })}
         {telestrationOn && (
-          <button className="op-wing-btn" style={{ fontSize: 10 }} onClick={clearDrawing}>
-            Стереть
-          </button>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: 4, background: "#0f172a", borderRadius: 6, border: "1px solid #334155" }}>
+            <div style={{ display: "flex", gap: 3 }}>
+              {(
+                [
+                  ["line", "╱"],
+                  ["arrow", "➜"],
+                  ["circle", "○"],
+                ] as const
+              ).map(([tool, icon]) => (
+                <button
+                  key={tool}
+                  className="btn-sm"
+                  style={{
+                    flex: 1,
+                    padding: "2px 0",
+                    fontSize: 11,
+                    background: drawTool === tool ? "#0284c7" : "#1e293b",
+                    borderColor: drawTool === tool ? "#38bdf8" : "#334155",
+                  }}
+                  onClick={() => setDrawTool(tool)}
+                  title={tool === "line" ? "Линия" : tool === "arrow" ? "Стрелка" : "Круг"}
+                >
+                  {icon}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 4, justifyContent: "center" }}>
+              {(["#facc15", "#ef4444", "#38bdf8"] as const).map((col) => (
+                <button
+                  key={col}
+                  onClick={() => setDrawColor(col)}
+                  style={{
+                    width: 16,
+                    height: 16,
+                    borderRadius: "50%",
+                    background: col,
+                    border: drawColor === col ? "2px solid #fff" : "1px solid #334155",
+                    cursor: "pointer",
+                    padding: 0,
+                  }}
+                  title="Цвет маркера"
+                />
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 3 }}>
+              <button className="op-wing-btn" style={{ flex: 1, fontSize: 9.5, padding: "2px 0" }} onClick={undoDrawing}>
+                ↶ Отм.
+              </button>
+              <button className="op-wing-btn" style={{ flex: 1, fontSize: 9.5, padding: "2px 0" }} onClick={clearDrawing}>
+                Стереть
+              </button>
+            </div>
+          </div>
         )}
         <button
           className="op-wing-btn"
@@ -495,6 +634,70 @@ export function OperatorView(props: OperatorViewProps) {
             {scene.label}
           </button>
         ))}
+        {customScenes.map((scene) => (
+          <div key={scene.id} style={{ display: "flex", gap: 2 }}>
+            <button
+              className="op-wing-btn"
+              style={{ flex: 1, fontSize: 10, borderColor: "#38bdf8" }}
+              onClick={() => {
+                setSplitMode(scene.split);
+                if (props.cleanFeedActive !== scene.clean) props.onToggleCleanFeed();
+                (Object.entries(scene.layers) as [DskLayerState["id"], boolean][]).forEach(([lid, want]) => {
+                  const cur = props.dskLayers.find((l) => l.id === lid)?.visible ?? false;
+                  if (cur !== want) props.onToggleDskLayer(lid);
+                });
+                props.onShowToast("СВОЯ СЦЕНА", scene.label);
+              }}
+            >
+              {scene.label}
+            </button>
+            <button
+              className="op-wing-btn"
+              style={{ padding: "0 4px", fontSize: 9, borderColor: "#ef4444", color: "#fca5a5" }}
+              onClick={() => {
+                const next = customScenes.filter((s) => s.id !== scene.id);
+                setCustomScenes(next);
+                try {
+                  window.localStorage.setItem("mixcam_custom_scenes", JSON.stringify(next));
+                } catch {
+                  // ignore
+                }
+              }}
+              title="Удалить сцену"
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+        <button
+          className="op-wing-btn"
+          style={{ fontSize: 9.5, borderStyle: "dashed", color: "#7dd3fc" }}
+          onClick={() => {
+            const nextNum = customScenes.length + 1;
+            const layers: Partial<Record<DskLayerState["id"], boolean>> = {};
+            props.dskLayers.forEach((l) => {
+              layers[l.id] = l.visible;
+            });
+            const entry = {
+              id: `c-${Date.now()}`,
+              label: `★ Своя ${nextNum}`,
+              split: splitMode,
+              clean: props.cleanFeedActive,
+              layers,
+            };
+            const next = [...customScenes.slice(-3), entry];
+            setCustomScenes(next);
+            try {
+              window.localStorage.setItem("mixcam_custom_scenes", JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            props.onShowToast("СЦЕНА СОХРАНЕНА", entry.label);
+          }}
+          title="Сохранить текущую раскладку и слои DSK как пользовательский пресет"
+        >
+          💾 Сохр.
+        </button>
         <div className="op-wing-divider" />
         <div className="op-wing-title">МАКРОСЫ</div>
         <button className="op-wing-btn" onClick={() => props.onRunMacro("start_half")}>
@@ -755,6 +958,75 @@ export function OperatorView(props: OperatorViewProps) {
             )}
           </div>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            {rttHistory.length > 1 && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 4,
+                  padding: "2px 6px",
+                  borderRadius: 5,
+                  background: "#020617",
+                  border: "1px solid #334155",
+                }}
+                title={`Живой график RTT КАМ ${pvwCam.id} (мс)`}
+              >
+                <svg width={54} height={14} viewBox="0 0 54 14" style={{ display: "block" }}>
+                  <polyline
+                    fill="none"
+                    stroke={pvwCam.rtt >= 80 ? "#ef4444" : pvwCam.rtt >= 30 ? "#facc15" : "#4ade80"}
+                    strokeWidth={1.6}
+                    points={rttHistory
+                      .map((v, i) => {
+                        const x = (i / Math.max(1, rttHistory.length - 1)) * 54;
+                        const y = 13 - Math.min(12, (v / 120) * 12);
+                        return `${x.toFixed(1)},${y.toFixed(1)}`;
+                      })
+                      .join(" ")}
+                  />
+                </svg>
+                <span style={{ fontSize: 9.5, fontFamily: "monospace", color: pvwCam.rtt >= 80 ? "#fca5a5" : "#94a3b8" }}>
+                  {pvwCam.rtt}ms
+                </span>
+              </div>
+            )}
+            <button
+              className="btn-sm"
+              style={{
+                padding: "2px 8px",
+                minHeight: 24,
+                fontSize: 10,
+                background: pttActive ? "#b91c1c" : "#1e293b",
+                borderColor: pttActive ? "#f87171" : "#38bdf8",
+                color: pttActive ? "#fff" : "#bae6fd",
+                userSelect: "none",
+              }}
+              onPointerDown={async () => {
+                setPttActive(true);
+                props.onSendCue(pvwCam.id, "📢 ГОВОРИТ РЕЖИССЁР (PTT)");
+                try {
+                  if (navigator.mediaDevices?.getUserMedia) {
+                    pttStreamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+                  }
+                } catch {
+                  // Mic permission denied — visual cue still sent
+                }
+              }}
+              onPointerUp={() => {
+                setPttActive(false);
+                pttStreamRef.current?.getTracks().forEach((t) => t.stop());
+                pttStreamRef.current = null;
+              }}
+              onPointerLeave={() => {
+                if (!pttActive) return;
+                setPttActive(false);
+                pttStreamRef.current?.getTracks().forEach((t) => t.stop());
+                pttStreamRef.current = null;
+              }}
+              title="Удерживайте для голосовой связи / сигнала Talkback (PTT) оператору PVW-камеры"
+            >
+              {pttActive ? "📢 В ЭФИР (PTT)" : "📢 PTT"}
+            </button>
             <button
               className="btn-sm"
               style={{

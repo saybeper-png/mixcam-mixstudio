@@ -37,7 +37,30 @@ export function AudioMixerPanel({
 }: AudioMixerPanelProps) {
   const [levels, setLevels] = useState<Record<string, number>>({});
   const [limiterOn, setLimiterOn] = useState(true);
+  const [gateOn, setGateOn] = useState(true);
+  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
+  const [selectedSinkId, setSelectedSinkId] = useState<string>("");
   const metersRef = useRef<Record<string, StreamAudioMeter>>({});
+
+  useEffect(() => {
+    const loadDevices = async () => {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      try {
+        const list = await navigator.mediaDevices.enumerateDevices();
+        setAudioOutputs(list.filter((d) => d.kind === "audiooutput"));
+      } catch {
+        // ignore permissions error
+      }
+    };
+    loadDevices();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedSinkId) return;
+    Object.values(metersRef.current).forEach((m) => {
+      m.setOutputDevice(selectedSinkId).catch(() => {});
+    });
+  }, [selectedSinkId]);
 
   useEffect(() => {
     for (const ch of channels) {
@@ -72,7 +95,8 @@ export function AudioMixerPanel({
           next[ch.id] = 0;
           continue;
         }
-        const raw = metersRef.current[ch.id]?.readLevelPct() ?? 0;
+        const rawOrig = metersRef.current[ch.id]?.readLevelPct() ?? 0;
+        const raw = gateOn && rawOrig < 12 ? 0 : rawOrig;
         let scaled = raw * (ch.gain / 80);
         if (ch.role !== "comm") {
           if (afv2 && !ch.role.endsWith(String(pgmSlot))) scaled *= 0.42;
@@ -92,19 +116,38 @@ export function AudioMixerPanel({
       setLevels(next);
     }, 120);
     return () => window.clearInterval(id);
-  }, [channels, pgmSlot, afv2, ducking]);
+  }, [channels, pgmSlot, afv2, ducking, gateOn]);
 
   return (
     <section className="card">
       <div className="card-title">
         <span>Аудиомикшер (Web Audio DSP / AFV2 / задержка мс)</span>
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontSize: 9.5, color: hasLiveAudio ? "#4ade80" : "#94a3b8" }}>
             {hasLiveAudio ? "● Web Audio DSP: LIVE" : "Ожидание WHEP-аудио"}
           </span>
           <button className={`btn-sm ${limiterOn ? "on" : ""}`} onClick={() => setLimiterOn((v) => !v)}>
             Limiter -3dB: {limiterOn ? "ВКЛ" : "ВЫКЛ"}
           </button>
+          <button className={`btn-sm ${gateOn ? "on" : ""}`} onClick={() => setGateOn((v) => !v)}>
+            Gate -40dB: {gateOn ? "ВКЛ" : "ВЫКЛ"}
+          </button>
+          {audioOutputs.length > 0 && (
+            <select
+              className="field-select"
+              style={{ fontSize: 10, padding: "2px 6px", maxWidth: 160 }}
+              value={selectedSinkId}
+              onChange={(e) => setSelectedSinkId(e.target.value)}
+              title="Выбор наушников / аудиовыхода для PFL прослушки"
+            >
+              <option value="">🎧 Вывод: По умолч.</option>
+              {audioOutputs.map((d, idx) => (
+                <option key={d.deviceId || idx} value={d.deviceId}>
+                  {d.label || `Наушники ${idx + 1}`}
+                </option>
+              ))}
+            </select>
+          )}
           <button className={`btn-sm ${afv2 ? "on" : ""}`} onClick={onToggleAfv2}>
             AFV2: {afv2 ? "ВКЛ" : "ВЫКЛ"}
           </button>

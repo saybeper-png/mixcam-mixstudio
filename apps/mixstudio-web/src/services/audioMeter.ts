@@ -71,6 +71,18 @@ export class StreamAudioMeter {
     }
   }
 
+  async setOutputDevice(sinkId: string): Promise<boolean> {
+    if (!this.ctx) return false;
+    const ctxWithSink = this.ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+    if (typeof ctxWithSink.setSinkId !== "function") return false;
+    try {
+      await ctxWithSink.setSinkId(sinkId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   readLevelPct(): number | null {
     if (!this.analyser || !this.bins) return null;
     this.analyser.getByteTimeDomainData(this.bins);
