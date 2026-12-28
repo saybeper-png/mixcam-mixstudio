@@ -152,6 +152,8 @@ struct ContentView: View {
     @State private var manualShutter: Int32 = 120
     @State private var showChatOverlay = false
     @State private var hudHidden = false
+    @State private var latestVersionText: String?
+    @State private var latestDownloadUrl: URL?
     @StateObject private var bonjour = BonjourDiscovery()
     @State private var focusPoint: CGPoint?
     @State private var pinchStartZoom: CGFloat = 1.0
@@ -240,6 +242,34 @@ struct ContentView: View {
                                     pinchStartZoom = camera.zoomFactor
                                 }
                         )
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 36)
+                                .onEnded { value in
+                                    if abs(value.translation.height) > abs(value.translation.width) * 1.4 {
+                                        if value.translation.height < -44 {
+                                            Haptics.tap()
+                                            withAnimation(.snappy(duration: 0.25)) {
+                                                hudHidden = false
+                                                showMiniConsole = true
+                                            }
+                                        } else if value.translation.height > 44 {
+                                            Haptics.tap()
+                                            withAnimation(.snappy(duration: 0.25)) {
+                                                if showMiniConsole {
+                                                    showMiniConsole = false
+                                                } else {
+                                                    hudHidden = true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        )
+                        .onTapGesture(count: 2) {
+                            Haptics.tap()
+                            camera.setZoom(1.0)
+                            pinchStartZoom = 1.0
+                        }
                         .onTapGesture(coordinateSpace: .local) { loc in
                             if hudHidden {
                                 withAnimation(.easeOut(duration: 0.2)) { hudHidden = false }
@@ -572,6 +602,7 @@ struct ContentView: View {
                                     .stroke(.white.opacity(0.18), lineWidth: 1)
                             )
                             .padding(.horizontal, 10)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
 
                         // Compact Zoom / Flip / Mini-Console Glass Pill
@@ -910,6 +941,20 @@ struct ContentView: View {
                             ws.connect()
                         }
                     }
+                    Section("Обновление MixCam") {
+                        Button("↻ Проверить новую версию на GitHub") {
+                            checkLatestRelease()
+                        }
+                        if let ver = latestVersionText {
+                            Text(ver)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.green)
+                        }
+                        if let dl = latestDownloadUrl {
+                            Link("⬇ Скачать свежий MixCam-unsigned.ipa", destination: dl)
+                                .font(.caption.bold())
+                        }
+                    }
                 }
                 .sheet(isPresented: $showQrScanner) {
                     QrScannerSheet { code in
@@ -933,5 +978,28 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    private func checkLatestRelease() {
+        guard let url = URL(string: "https://github.com/saybeper-png/mixcam-mixstudio/releases/download/latest-ios/altstore-source.json") else { return }
+        latestVersionText = "Проверка..."
+        URLSession.shared.dataTask(with: url) { data, _, err in
+            guard let data, err == nil,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let apps = json["apps"] as? [[String: Any]],
+                  let versions = apps.first?["versions"] as? [[String: Any]],
+                  let latest = versions.first,
+                  let v = latest["version"] as? String else {
+                Task { @MainActor in
+                    self.latestVersionText = "Не удалось проверить"
+                }
+                return
+            }
+            let dlStr = latest["downloadURL"] as? String
+            Task { @MainActor in
+                self.latestVersionText = "Последняя на GitHub: v\(v)"
+                if let dlStr { self.latestDownloadUrl = URL(string: dlStr) }
+            }
+        }.resume()
     }
 }
