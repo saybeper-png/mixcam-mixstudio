@@ -35,7 +35,7 @@ class ControlWsClient(
     private var reconnectDelayMs = 1500L
     private var lastCommandSentMs = 0L
     private var measuredRttMs = 0.0
-    private var lastIntercomClipId: String?
+    private var lastIntercomClipId: String? = null
 
     var onTallyChanged: ((String, Boolean) -> Unit)? = null
     var onRecordingCommand: ((Boolean, String?) -> Unit)? = null
