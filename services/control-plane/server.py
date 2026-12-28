@@ -13,10 +13,14 @@ Production-hardened FastAPI + WebSocket broker for Stage 0 -> Stage 1:
 from __future__ import annotations
 
 import asyncio
+import base64
 import csv
+import hashlib
+import hmac
 import io
 import json
 import logging
+import os
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -527,6 +531,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         require_principal(request, "state_read")
         matches = [c for c in intercom_clips if slot is None or c["slot"] in (0, slot)]
         return JSONResponse({"clip": matches[-1] if matches else None})
+
+    @app.get("/api/intercom/livekit-token")
+    async def get_livekit_token(
+        request: Request,
+        match_id: str = Query(default="default"),
+        identity: str = Query(default="director"),
+    ) -> JSONResponse:
+        require_principal(request, "state_read")
+        api_key = os.getenv("LIVEKIT_API_KEY", "mixcamdevkey")
+        api_secret = os.getenv("LIVEKIT_API_SECRET", "mixcamdevsecretkey32charsminimum0")
+        livekit_url = os.getenv("LIVEKIT_URL", "ws://127.0.0.1:7880")
+        room = f"mixcam-intercom-{match_id}"
+        now_sec = int(time.time())
+
+        def _b64u(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+        header = _b64u(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+        payload = _b64u(json.dumps({
+            "iss": api_key,
+            "sub": identity,
+            "nbf": now_sec - 5,
+            "exp": now_sec + 3600,
+            "video": {
+                "room": room,
+                "roomJoin": True,
+                "canPublish": True,
+                "canSubscribe": True,
+                "canPublishData": True,
+            },
+        }, separators=(",", ":")).encode())
+        signing_input = f"{header}.{payload}".encode("ascii")
+        sig = _b64u(hmac.new(api_secret.encode("utf-8"), signing_input, hashlib.sha256).digest())
+        return JSONResponse({
+            "url": livekit_url,
+            "room": room,
+            "identity": identity,
+            "token": f"{header}.{payload}.{sig}",
+        })
 
     @app.get("/api/audit")
     async def get_audit(

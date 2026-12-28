@@ -78,6 +78,23 @@ services:
     networks:
       - mixcam-lan
 
+  # Optional self-hosted LiveKit SFU for <100ms full-duplex voice intercom (Variant A Hybrid).
+  # Activate with: docker compose --profile replay --profile intercom up -d
+  livekit:
+    profiles: ["intercom"]
+    image: livekit/livekit-server:v1.8.4
+    container_name: mixcam-livekit
+    restart: unless-stopped
+    command: --config /etc/livekit.yaml
+    ports:
+      - "7880:7880/tcp"          # LiveKit signaling WebSocket / HTTP
+      - "7881:7881/tcp"          # WebRTC ICE TCP fallback
+      - "50000-50050:50000-50050/udp"
+    volumes:
+      - ./services/livekit/livekit.yaml:/etc/livekit.yaml:ro
+    networks:
+      - mixcam-lan
+
 networks:
   mixcam-lan:
     driver: bridge
