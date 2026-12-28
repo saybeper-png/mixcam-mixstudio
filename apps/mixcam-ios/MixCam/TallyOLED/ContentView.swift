@@ -154,6 +154,7 @@ struct ContentView: View {
     @State private var showChatOverlay = false
     @State private var showZebraGuides = false
     @State private var intercomStatusText: String?
+    @State private var hudToastText: String?
     @State private var hudHidden = false
     @State private var latestVersionText: String?
     @State private var latestDownloadUrl: URL?
@@ -211,6 +212,15 @@ struct ContentView: View {
                         .padding(.horizontal, 12)
                     }
 
+                    if let ht = hudToastText {
+                        Text(ht)
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(.black.opacity(0.75), in: Capsule())
+                            .foregroundStyle(.yellow)
+                    }
+
                     if let ist = intercomStatusText {
                         Text(ist)
                             .font(.caption2.bold())
@@ -221,25 +231,13 @@ struct ContentView: View {
                     }
 
                     if showZebraGuides {
-                        GeometryReader { geo in
-                            Path { p in
-                                let step: CGFloat = 24
-                                var x: CGFloat = -geo.size.height
-                                while x < geo.size.width + geo.size.height {
-                                    p.move(to: CGPoint(x: x, y: 0))
-                                    p.addLine(to: CGPoint(x: x + geo.size.height, y: geo.size.height))
-                                    x += step
-                                }
-                            }
-                            .stroke(.cyan.opacity(0.18), lineWidth: 1)
-                        }
-                        .frame(height: 28)
-                        .overlay(
-                            Text("ZEBRA / FOCUS ASSIST ON · ISO \(Int(manualIso)) · 1/\(manualShutter) · \(Int(manualWb))K")
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.yellow)
-                        )
-                        .allowsHitTesting(false)
+                        Text("ZEBRA + PEAKING ON · ISO \(Int(manualIso)) · 1/\(manualShutter) · \(Int(manualWb))K")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.yellow)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(.black.opacity(0.6), in: Capsule())
+                            .allowsHitTesting(false)
                     }
 
                     if let cue = camera.activeCueText {
@@ -335,6 +333,13 @@ struct ContentView: View {
                             .position(fp)
                             .allowsHitTesting(false)
                     }
+                    if showZebraGuides, let scopeImg = camera.scopeOverlayImage {
+                        Image(uiImage: scopeImg)
+                            .resizable()
+                            .scaledToFill()
+                            .opacity(0.85)
+                            .allowsHitTesting(false)
+                    }
                 }
                 .ignoresSafeArea()
 
@@ -402,8 +407,13 @@ struct ContentView: View {
                             .clipShape(Capsule())
 
                         Text("\(camera.targetFPS)p")
-                        Text("\(Int(camera.estimatedTempC))°C")
-                        Text("\(Int(camera.batteryPercent))%")
+                        let showSecondaryWarn = camera.estimatedTempC >= 40 || camera.batteryPercent <= 20 || showMiniConsole || showManualWheel
+                        if showSecondaryWarn {
+                            Text("\(Int(camera.estimatedTempC))°C")
+                                .foregroundStyle(camera.estimatedTempC >= 40 ? .yellow : .white)
+                            Text("\(Int(camera.batteryPercent))%")
+                                .foregroundStyle(camera.batteryPercent <= 20 ? .red : .white)
+                        }
                         if camera.isStreaming {
                             Text(String(format: "%.1fM", camera.currentBitrateMbps))
                                 .foregroundStyle(.cyan)
@@ -512,6 +522,15 @@ struct ContentView: View {
                         .padding(.horizontal, 12)
                     }
 
+                    if let ht = hudToastText {
+                        Text(ht)
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(.black.opacity(0.75), in: Capsule())
+                            .foregroundStyle(.yellow)
+                    }
+
                     if let ist = intercomStatusText {
                         Text(ist)
                             .font(.caption2.bold())
@@ -522,25 +541,13 @@ struct ContentView: View {
                     }
 
                     if showZebraGuides {
-                        GeometryReader { geo in
-                            Path { p in
-                                let step: CGFloat = 24
-                                var x: CGFloat = -geo.size.height
-                                while x < geo.size.width + geo.size.height {
-                                    p.move(to: CGPoint(x: x, y: 0))
-                                    p.addLine(to: CGPoint(x: x + geo.size.height, y: geo.size.height))
-                                    x += step
-                                }
-                            }
-                            .stroke(.cyan.opacity(0.18), lineWidth: 1)
-                        }
-                        .frame(height: 28)
-                        .overlay(
-                            Text("ZEBRA / FOCUS ASSIST ON · ISO \(Int(manualIso)) · 1/\(manualShutter) · \(Int(manualWb))K")
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.yellow)
-                        )
-                        .allowsHitTesting(false)
+                        Text("ZEBRA + PEAKING ON · ISO \(Int(manualIso)) · 1/\(manualShutter) · \(Int(manualWb))K")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.yellow)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(.black.opacity(0.6), in: Capsule())
+                            .allowsHitTesting(false)
                     }
 
                     if let cue = camera.activeCueText {
@@ -820,15 +827,6 @@ struct ContentView: View {
                                     .background(.ultraThinMaterial, in: Capsule())
                                     .foregroundStyle(.white)
                             }
-                            Button(showMiniConsole ? "✕ Мини" : "⚡ Мини") {
-                                withAnimation(.spring(duration: 0.25)) { showMiniConsole.toggle() }
-                            }
-                            .font(.system(size: 11, weight: .bold))
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 30)
-                            .background(showMiniConsole ? AnyShapeStyle(Color.green.opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial))
-                            .foregroundStyle(.white)
-                            .clipShape(Capsule())
                             Button {
                                 withAnimation(.spring(duration: 0.25)) { showManualWheel.toggle() }
                             } label: {
@@ -841,12 +839,14 @@ struct ContentView: View {
                             }
                             Button {
                                 Haptics.tap()
-                                withAnimation(.easeOut(duration: 0.2)) { showZebraGuides.toggle() }
+                                let next = !showZebraGuides
+                                withAnimation(.easeOut(duration: 0.2)) { showZebraGuides = next }
+                                camera.setScopeOverlayEnabled(next)
                             } label: {
                                 Text("ZEB")
                                     .font(.system(size: 9.5, weight: .black))
                                     .frame(minWidth: 32, minHeight: 30)
-                                    .background(showZebraGuides ? AnyShapeStyle(Color.cyan) : AnyShapeStyle(.ultraThinMaterial))
+                                    .background(showZebraGuides ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.ultraThinMaterial))
                                     .foregroundStyle(showZebraGuides ? .black : .white)
                                     .clipShape(Capsule())
                             }
@@ -963,12 +963,16 @@ struct ContentView: View {
                         LazyVGrid(columns: columns, spacing: 6) {
                             ProHudButton(
                                 icon: "dot.radiowaves.left.and.right",
-                                title: camera.isStreaming ? "СТОП" : "LIVE",
-                                activeColor: camera.isStreaming ? .red.opacity(0.88) : .blue.opacity(0.85)
+                                title: camera.isStreaming ? "СТОП*" : "LIVE",
+                                activeColor: camera.isStreaming ? .red.opacity(0.9) : nil
                             ) {
                                 Haptics.heavy()
                                 if camera.isStreaming {
-                                    camera.stopStreaming()
+                                    hudToastText = "Удерживайте СТОП* для остановки эфира"
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .seconds(2))
+                                        hudToastText = nil
+                                    }
                                 } else {
                                     let profile: VideoCodecProfile = useHevc ? .hevc1080p60 : .h2641080p60
                                     camera.startStreaming(
@@ -980,15 +984,40 @@ struct ContentView: View {
                                     )
                                 }
                             }
+                            .simultaneousGesture(
+                                LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                                    if camera.isStreaming {
+                                        Haptics.heavy()
+                                        camera.stopStreaming()
+                                        hudToastText = nil
+                                    }
+                                }
+                            )
                             ProHudButton(
                                 icon: camera.isRecording ? "stop.circle.fill" : "record.circle",
-                                title: camera.isRecording ? "СТОП" : "REC",
-                                activeColor: camera.isRecording ? .red.opacity(0.88) : nil
+                                title: camera.isRecording ? "СТОП*" : "REC",
+                                activeColor: camera.isRecording ? .red.opacity(0.9) : nil
                             ) {
                                 Haptics.heavy()
-                                if camera.isRecording { camera.stopRecording() }
-                                else { camera.startRecording(matchId: camera.currentMatchId) }
+                                if camera.isRecording {
+                                    hudToastText = "Удерживайте СТОП* для остановки записи"
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .seconds(2))
+                                        hudToastText = nil
+                                    }
+                                } else {
+                                    camera.startRecording(matchId: camera.currentMatchId)
+                                }
                             }
+                            .simultaneousGesture(
+                                LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                                    if camera.isRecording {
+                                        Haptics.heavy()
+                                        camera.stopRecording()
+                                        hudToastText = nil
+                                    }
+                                }
+                            )
                             ProHudButton(
                                 icon: camera.isAeAfLocked ? "lock.fill" : "lock.open",
                                 title: "AE/AF",
@@ -1003,7 +1032,7 @@ struct ContentView: View {
                             ProHudButton(
                                 icon: "slider.horizontal.3",
                                 title: "Пульт",
-                                activeColor: showMiniConsole || appMode == "console" ? .green.opacity(0.85) : .blue.opacity(0.82)
+                                activeColor: showMiniConsole || appMode == "console" ? .green.opacity(0.82) : nil
                             ) {
                                 Haptics.tap()
                                 if appMode == "console" {
@@ -1017,7 +1046,7 @@ struct ContentView: View {
                             ProHudButton(
                                 icon: "grid",
                                 title: "Сетка",
-                                activeColor: showGridGuides ? .green.opacity(0.8) : nil
+                                activeColor: showGridGuides ? .green.opacity(0.75) : nil
                             ) {
                                 showGridGuides.toggle()
                             }
@@ -1027,7 +1056,8 @@ struct ContentView: View {
                             ProHudButton(
                                 icon: ws.isConnected ? "wifi" : "wifi.slash",
                                 title: ws.isConnected ? "WS OK" : "WS",
-                                activeColor: ws.isConnected ? .green.opacity(0.75) : .orange.opacity(0.78)
+                                activeColor: ws.isConnected ? .green.opacity(0.75) : .yellow.opacity(0.82),
+                                foreground: ws.isConnected ? .white : .black
                             ) {
                                 if ws.isConnected { ws.disconnect() }
                                 else if ws.token.isEmpty { showConnectSheet = true }

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -17,6 +18,8 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.IBinder
 import android.provider.MediaStore
+import android.view.PixelCopy
+import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -112,6 +115,7 @@ class MainActivity : ComponentActivity() {
     private var audioLevelPct by mutableStateOf(0f)
     private var audioPeakPct by mutableStateOf(0f)
     private var audioMonitor: AudioLevelMonitor? = null
+    private var chatMessages by mutableStateOf<List<String>>(emptyList())
     private val previewBitmaps = mutableStateMapOf<Int, ImageBitmap>()
     private val previewTimestamps = mutableStateMapOf<Int, Long>()
 
@@ -261,6 +265,9 @@ class MainActivity : ComponentActivity() {
                     per?.let { period = it }
                 }
             }
+            onChatUpdated = { msgs ->
+                runOnUiThread { chatMessages = msgs }
+            }
             onCameraControl = { param, value ->
                 runOnUiThread {
                     captureService?.applyRemoteControl(param, value)
@@ -348,6 +355,33 @@ class MainActivity : ComponentActivity() {
                             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                         }
                     },
+                    onLocalZoom = { z ->
+                        captureService?.applyRemoteControl("zoom", z.toDouble())
+                    },
+                    onToggleCameraFacing = {
+                        val front = captureService?.toggleCameraFacing() ?: false
+                        statusText = if (front) "Фронтальная камера" else "Основная камера"
+                    },
+                    onCapturePreviewThumb = { callback ->
+                        val surf = previewSurface
+                        if (surf != null && surf.isValid) {
+                            val bmp = Bitmap.createBitmap(240, 135, Bitmap.Config.ARGB_8888)
+                            runCatching {
+                                PixelCopy.request(surf, bmp, { copyRes ->
+                                    if (copyRes == PixelCopy.SUCCESS) {
+                                        val baos = java.io.ByteArrayOutputStream()
+                                        bmp.compress(Bitmap.CompressFormat.JPEG, 45, baos)
+                                        callback(baos.toByteArray())
+                                    }
+                                    bmp.recycle()
+                                }, cueHandler)
+                            }.onFailure { bmp.recycle() }
+                        }
+                    },
+                    onStoreHostFrame = { s, jpeg ->
+                        localHub.storeFrame(s, jpeg)
+                    },
+                    chatMessages = chatMessages,
                     homeScore = homeScore,
                     awayScore = awayScore,
                     homeFouls = homeFouls,
@@ -529,6 +563,11 @@ private fun MixCamScreen(
     onToggleScopeGrid: () -> Unit,
     isOrientationLocked: Boolean,
     onToggleOrientationLock: () -> Unit,
+    onLocalZoom: (Float) -> Unit,
+    onToggleCameraFacing: () -> Unit,
+    onCapturePreviewThumb: ((ByteArray) -> Unit) -> Unit,
+    onStoreHostFrame: (Int, ByteArray) -> Unit,
+    chatMessages: List<String>,
     homeScore: Int,
     awayScore: Int,
     homeFouls: Int,
@@ -587,6 +626,7 @@ private fun MixCamScreen(
     var showRecordingsDialog by remember { mutableStateOf(false) }
     var showQrScannerDialog by remember { mutableStateOf(false) }
     var showSettingsFields by remember { mutableStateOf(false) }
+    var showChatOverlay by remember { mutableStateOf(false) }
     var showZebraAssist by remember { mutableStateOf(false) }
     var selectedZoom by remember { mutableStateOf(1f) }
     var intercomToast by remember { mutableStateOf<String?>(null) }
@@ -638,6 +678,40 @@ private fun MixCamScreen(
                 }
             }
             delay(1600L)
+        }
+    }
+
+    // Periodically capture lightweight 240x135 JPEG thumbnail from live SurfaceView and send to Host/PC
+    LaunchedEffect(pipelineRunning, hostRunning, host, port, useTls, slot) {
+        if (!pipelineRunning) return@LaunchedEffect
+        val slotNum = (slot.toIntOrNull() ?: 3).coerceIn(1, 9)
+        val scheme = if (useTls) "https" else "http"
+        val uploadUrl = "$scheme://${host.trim()}:${port.trim()}/api/preview/frame?slot=$slotNum"
+        while (true) {
+            delay(1600L)
+            onCapturePreviewThumb { jpeg ->
+                if (hostRunning) {
+                    onStoreHostFrame(slotNum, jpeg)
+                } else {
+                    Thread {
+                        runCatching {
+                            val conn = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 1500
+                                readTimeout = 1500
+                                requestMethod = "POST"
+                                doOutput = true
+                                setRequestProperty("Content-Type", "image/jpeg")
+                            }
+                            try {
+                                conn.outputStream.use { it.write(jpeg) }
+                                conn.responseCode
+                            } finally {
+                                conn.disconnect()
+                            }
+                        }
+                    }.start()
+                }
+            }
         }
     }
 
@@ -696,6 +770,23 @@ private fun MixCamScreen(
             AndroidView(
                 factory = { ctx ->
                     SurfaceView(ctx).apply {
+                        val scaleDetector = ScaleGestureDetector(
+                            ctx,
+                            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                                    val next = (selectedZoom * detector.scaleFactor).coerceIn(1f, 5f)
+                                    selectedZoom = next
+                                    onLocalZoom(next)
+                                    return true
+                                }
+                            }
+                        )
+                        setOnTouchListener { _, ev ->
+                            if (ev.pointerCount >= 2) {
+                                scaleDetector.onTouchEvent(ev)
+                                true
+                            } else false
+                        }
                         holder.addCallback(object : SurfaceHolder.Callback {
                             override fun surfaceCreated(holder: SurfaceHolder) = onPreviewSurfaceReady(holder.surface)
                             override fun surfaceChanged(holder: SurfaceHolder, f: Int, w: Int, h: Int) = onPreviewSurfaceReady(holder.surface)
@@ -921,6 +1012,17 @@ private fun MixCamScreen(
                                 .padding(horizontal = 3.dp, vertical = 2.dp)
                         )
                         Text(
+                            text = "💬",
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .background(
+                                    if (showChatOverlay) Color(0xFF15803D) else Color.Transparent,
+                                    RoundedCornerShape(4.dp)
+                                )
+                                .clickable { showChatOverlay = !showChatOverlay }
+                                .padding(horizontal = 3.dp, vertical = 2.dp)
+                        )
+                        Text(
                             text = "📁",
                             fontSize = 14.sp,
                             modifier = Modifier
@@ -955,6 +1057,20 @@ private fun MixCamScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    if (showChatOverlay && chatMessages.isNotEmpty()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            chatMessages.forEach { msg ->
+                                Text(msg, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+
                     if (!intercomToast.isNullOrBlank()) {
                         Text(
                             text = intercomToast ?: "",
@@ -1394,7 +1510,7 @@ private fun MixCamScreen(
                         }
                     }
 
-                    // Compact Zoom Pill Row (1x / 2x / 3x)
+                    // Compact Zoom + Flip Pill Row (1x / 2x / 3x + Flip)
                     if (appMode != "console") {
                         Row(
                             horizontalArrangement = Arrangement.Center,
@@ -1407,13 +1523,7 @@ private fun MixCamScreen(
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         selectedZoom = z
-                                        onQuickCommand(
-                                            "camera.control",
-                                            org.json.JSONObject()
-                                                .put("slot", (slot.toIntOrNull() ?: 3).coerceIn(1, 9))
-                                                .put("param", "zoom")
-                                                .put("value", z.toDouble())
-                                        )
+                                        onLocalZoom(z)
                                     },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                     modifier = Modifier.padding(horizontal = 3.dp).height(26.dp),
@@ -1430,10 +1540,21 @@ private fun MixCamScreen(
                                     )
                                 }
                             }
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onToggleCameraFacing()
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(horizontal = 3.dp).height(26.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0x99000000))
+                            ) {
+                                Text("🔄", fontSize = 11.sp, maxLines = 1)
+                            }
                         }
                     }
 
-                    // Compact Main Dock (always readable, no vertical wrapping)
+                    // Compact Main Dock (always readable, calm broadcast palette)
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1448,7 +1569,7 @@ private fun MixCamScreen(
                                 .weight(1.1f)
                                 .height(40.dp)
                                 .background(
-                                    if (pipelineRunning) Color(0xFFDC2626) else Color(0xFF2563EB),
+                                    if (pipelineRunning) Color(0xFFDC2626) else Color(0xFF1F2937),
                                     RoundedCornerShape(20.dp)
                                 )
                                 .combinedClickable(
@@ -1479,10 +1600,15 @@ private fun MixCamScreen(
                             contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
                             modifier = Modifier.weight(1f).height(40.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (aeAfLocked) Color(0xFFD97706) else Color(0xFF334155)
+                                containerColor = if (aeAfLocked) Color(0xFFFACC15) else Color(0xFF1F2937)
                             )
                         ) {
-                            Text(if (aeAfLocked) "LOCK" else "AE/AF", fontSize = 10.sp, maxLines = 1)
+                            Text(
+                                if (aeAfLocked) "LOCK" else "AE/AF",
+                                color = if (aeAfLocked) Color.Black else Color.White,
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
                         }
                         Button(
                             onClick = {
@@ -1492,16 +1618,16 @@ private fun MixCamScreen(
                             contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
                             modifier = Modifier.weight(1f).height(40.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (showMiniConsole) Color(0xFF16A34A) else Color(0xFF334155)
+                                containerColor = if (showMiniConsole) Color(0xFF15803D) else Color(0xFF1F2937)
                             )
                         ) {
-                            Text(if (showMiniConsole) "✕ Мин" else "⚡ Мин", fontSize = 10.sp, maxLines = 1)
+                            Text("Пульт", fontSize = 10.sp, maxLines = 1)
                         }
                         Button(
                             onClick = { showStudioConsole = true },
                             contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
                             modifier = Modifier.weight(0.9f).height(40.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F2937))
                         ) {
                             Text("🎛 Web", fontSize = 10.sp, maxLines = 1)
                         }
@@ -1510,10 +1636,15 @@ private fun MixCamScreen(
                             contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
                             modifier = Modifier.weight(0.85f).height(40.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (wsConnected) Color(0xFF15803D) else Color(0xFFB45309)
+                                containerColor = if (wsConnected) Color(0xFF15803D) else Color(0xFFFACC15)
                             )
                         ) {
-                            Text(if (wsConnected) "WS✓" else "WS", fontSize = 10.sp, maxLines = 1)
+                            Text(
+                                if (wsConnected) "WS✓" else "WS",
+                                color = if (wsConnected) Color.White else Color.Black,
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
                         }
                         Button(
                             onClick = onToggleScopeGrid,

@@ -1,4 +1,5 @@
 import Foundation
+import Network
 #if canImport(SRTHaishinKit)
 import HaishinKit
 import SRTHaishinKit
@@ -23,6 +24,7 @@ public actor SrtTransportAdapter: ITransport {
     private let backoff = BackoffPolicy()
     private var attempt = 0
     private var muxer = MpegTsMuxer(isHevc: false)
+    private var udpConnection: NWConnection?
     public private(set) var droppedChunks: Int = 0
     public private(set) var sentBytes: Int64 = 0
     public private(set) var sentPackets: Int64 = 0
@@ -40,11 +42,21 @@ public actor SrtTransportAdapter: ITransport {
     public func connect(url: URL) async throws {
         endpoint = url
         muxer.reset()
+        udpConnection?.cancel()
+        udpConnection = nil
         #if canImport(SRTHaishinKit)
         let conn = SRTConnection()
-        try await conn.connect(url)
+        try? await conn.connect(url)
         srtConnection = conn
         #endif
+        if let host = url.host, !host.isEmpty {
+            let portVal = UInt16(url.port ?? 8890)
+            if let nwPort = NWEndpoint.Port(rawValue: portVal) {
+                let udp = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .udp)
+                udp.start(queue: DispatchQueue(label: "com.mixcam.udp.ts", qos: .userInitiated))
+                udpConnection = udp
+            }
+        }
         connected = true
         attempt = 0
     }
@@ -61,6 +73,7 @@ public actor SrtTransportAdapter: ITransport {
         while offset < tsData.count {
             let end = min(offset + Self.srtPayloadBytes, tsData.count)
             let slice = tsData.subdata(in: offset..<end)
+            udpConnection?.send(content: slice, completion: .contentProcessed { _ in })
             sentBytes += Int64(slice.count)
             sentPackets += Int64(slice.count / MpegTsMuxer.packetSize)
             offset = end
@@ -84,6 +97,8 @@ public actor SrtTransportAdapter: ITransport {
     }
 
     public func disconnect() async {
+        udpConnection?.cancel()
+        udpConnection = nil
         #if canImport(SRTHaishinKit)
         await srtConnection?.close()
         srtConnection = nil

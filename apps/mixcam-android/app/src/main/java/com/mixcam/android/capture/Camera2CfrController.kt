@@ -43,6 +43,10 @@ class Camera2CfrController(private val context: Context) {
         private set
 
     @Volatile
+    var isFrontCamera: Boolean = false
+        private set
+
+    @Volatile
     private var remoteZoomRatio: Float = 1.0f
 
     @Volatile
@@ -81,9 +85,9 @@ class Camera2CfrController(private val context: Context) {
         val h = Handler(ht.looper)
         handler = h
 
-        val camId = findBackCameraId()
+        val camId = findPreferredCameraId()
         if (camId == null) {
-            onError("Тыловая камера не найдена")
+            onError("Камера не найдена")
             return
         }
 
@@ -112,11 +116,16 @@ class Camera2CfrController(private val context: Context) {
         }
     }
 
-    private fun findBackCameraId(): String? {
+    private fun findPreferredCameraId(): String? {
+        val desiredFacing = if (isFrontCamera) {
+            CameraCharacteristics.LENS_FACING_FRONT
+        } else {
+            CameraCharacteristics.LENS_FACING_BACK
+        }
         return try {
             cameraManager.cameraIdList.firstOrNull { id ->
                 val chars = cameraManager.getCameraCharacteristics(id)
-                chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                chars.get(CameraCharacteristics.LENS_FACING) == desiredFacing
             } ?: cameraManager.cameraIdList.firstOrNull()
         } catch (_: CameraAccessException) {
             null
@@ -158,6 +167,16 @@ class Camera2CfrController(private val context: Context) {
         isAeAfLocked = !isAeAfLocked
         applyRepeatingRequest()
         return isAeAfLocked
+    }
+
+    fun toggleCameraFacing(): Boolean {
+        isFrontCamera = !isFrontCamera
+        val surfs = outputSurfaces
+        val fps = targetFps
+        if (surfs.isNotEmpty()) {
+            start(surfs, fps)
+        }
+        return isFrontCamera
     }
 
     fun applyRemoteControl(param: String, value: Double) {

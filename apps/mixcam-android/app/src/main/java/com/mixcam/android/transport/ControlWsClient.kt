@@ -47,6 +47,7 @@ class ControlWsClient(
     var onIntercomAudio: ((ByteArray) -> Unit)? = null
     var onScoreUpdated: ((Int?, Int?, Int?, Int?) -> Unit)? = null
     var onClockUpdated: ((Boolean, Int?) -> Unit)? = null
+    var onChatUpdated: ((List<String>) -> Unit)? = null
     var telemetryProvider: (() -> AndroidTelemetry?)? = null
 
     fun sendQuickCommand(type: String, payload: JSONObject) {
@@ -164,11 +165,40 @@ class ControlWsClient(
             override fun run() {
                 sendTelemetry()
                 pollIntercomLatest()
+                pollChatLatest()
                 handler.postDelayed(this, 2000L)
             }
         }
         telemetryRunnable = runnable
         handler.post(runnable)
+    }
+
+    private fun pollChatLatest() {
+        if (token.isBlank() || onChatUpdated == null) return
+        val scheme = if (useTls) "https" else "http"
+        val req = Request.Builder()
+            .url("$scheme://$host:$port/api/chat/messages?limit=3")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .build()
+        httpClient.newCall(req).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {}
+            override fun onResponse(call: okhttp3.Call, response: Response) {
+                response.use { res ->
+                    if (!res.isSuccessful) return
+                    val body = res.body?.string() ?: return
+                    val arr = runCatching { JSONObject(body).optJSONArray("messages") }.getOrNull() ?: return
+                    val list = buildList {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val author = obj.optString("author", "Чат")
+                            val text = obj.optString("text", "")
+                            if (text.isNotBlank()) add("$author: $text")
+                        }
+                    }
+                    handler.post { onChatUpdated?.invoke(list) }
+                }
+            }
+        })
     }
 
     private fun pollIntercomLatest() {

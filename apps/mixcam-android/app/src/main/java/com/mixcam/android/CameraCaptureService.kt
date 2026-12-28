@@ -23,6 +23,7 @@ import com.mixcam.android.core.FinalizedSegmentInfo
 import com.mixcam.android.core.VideoCodecProfile
 import com.mixcam.android.recording.FragmentedMp4Recorder
 import com.mixcam.android.transport.SrtTransportAdapter
+import com.mixcam.android.transport.UdpTsPacketSink
 import java.nio.ByteBuffer
 
 data class AndroidTelemetry(
@@ -84,7 +85,7 @@ class CameraCaptureService : Service() {
         stopCapturePipeline()
         activeProfile = profile
         val isHevc = profile == VideoCodecProfile.HEVC_1080P60
-        val transport = SrtTransportAdapter(isHevc = isHevc).also {
+        val transport = SrtTransportAdapter(isHevc = isHevc, sink = UdpTsPacketSink()).also {
             if (!srtUrl.isNullOrBlank()) it.connect(srtUrl)
         }
         srtTransport = transport
@@ -133,6 +134,8 @@ class CameraCaptureService : Service() {
     }
 
     fun toggleAeAfLock(): Boolean = cameraController.toggleAeAfLock()
+
+    fun toggleCameraFacing(): Boolean = cameraController.toggleCameraFacing()
 
     fun applyRemoteControl(param: String, value: Double) = cameraController.applyRemoteControl(param, value)
 

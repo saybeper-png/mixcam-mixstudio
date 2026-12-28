@@ -29,11 +29,38 @@ private final class CapturePipelineState: @unchecked Sendable {
     private var _fpsAvg: Double = 60.0
     private var _fpsDrop: Double = 0.0
     private var _lastThumbNs: UInt64 = 0
+    private var _lastScopeNs: UInt64 = 0
+    private var _scopeEnabled: Bool = false
     private let _ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private let _scopeFilter = ScopeOverlayFilter()
     private var _onThumb: ((Data) -> Void)?
+    private var _onScopeImage: ((UIImage?) -> Void)?
 
     func setThumbnailCallback(_ cb: ((Data) -> Void)?) {
         lock.withLock { _onThumb = cb }
+    }
+
+    func setScopeConfig(enabled: Bool, cb: ((UIImage?) -> Void)?) {
+        lock.withLock {
+            _scopeEnabled = enabled
+            _onScopeImage = cb
+        }
+    }
+
+    func shouldEmitScope(nowNs: UInt64) -> ((UIImage?) -> Void)? {
+        lock.withLock {
+            guard _scopeEnabled, let cb = _onScopeImage else { return nil }
+            if _lastScopeNs != 0 && (nowNs &- _lastScopeNs) < 125_000_000 { // ~8 fps
+                return nil
+            }
+            _lastScopeNs = nowNs
+            return cb
+        }
+    }
+
+    func renderScope(from sampleBuffer: CMSampleBuffer) -> UIImage? {
+        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return nil }
+        return _scopeFilter.renderScopeOverlay(from: CIImage(cvPixelBuffer: pb), enableZebra: true, enablePeaking: true)
     }
 
     func shouldEmitThumbnail(nowNs: UInt64) -> ((Data) -> Void)? {
@@ -123,6 +150,18 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var thermalLabel: String = "Норма"
     @Published var thermalWireState: String = "nominal"
     @Published var estimatedTempC: Double = 34.0
+    @Published var scopeOverlayImage: UIImage?
+
+    func setScopeOverlayEnabled(_ enabled: Bool) {
+        pipelineState.setScopeConfig(enabled: enabled) { [weak self] img in
+            Task { @MainActor [weak self] in
+                self?.scopeOverlayImage = img
+            }
+        }
+        if !enabled {
+            scopeOverlayImage = nil
+        }
+    }
 
     func setPreviewThumbnailHandler(_ handler: ((Data) -> Void)?) {
         pipelineState.setThumbnailCallback(handler)
@@ -684,6 +723,9 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapture
             if let cb = pipelineState.shouldEmitThumbnail(nowNs: nowNs),
                let jpeg = pipelineState.makeThumbnailJpeg(from: sampleBuffer) {
                 cb(jpeg)
+            }
+            if let scopeCb = pipelineState.shouldEmitScope(nowNs: nowNs) {
+                scopeCb(pipelineState.renderScope(from: sampleBuffer))
             }
         } else if mediaType == kCMMediaType_Audio {
             if let block = CMSampleBufferGetDataBuffer(sampleBuffer) {
