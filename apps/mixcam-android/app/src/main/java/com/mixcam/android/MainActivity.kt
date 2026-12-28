@@ -9,11 +9,8 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.hardware.Sensor
-import android.graphics.BitmapFactory
 import android.hardware.SensorEvent
-import android.graphics.BitmapFactory
 import android.hardware.SensorEventListener
-import android.graphics.BitmapFactory
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
