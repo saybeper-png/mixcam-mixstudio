@@ -175,6 +175,8 @@ jobs:
 
   build-ios:
     runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -211,3 +213,49 @@ jobs:
         with:
           name: mixcam-ios-unsigned-ipa
           path: apps/mixcam-ios/build/MixCam-unsigned.ipa
+
+      - name: Publish rolling SideStore / AltStore source.json to GitHub Releases
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        working-directory: apps/mixcam-ios
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - << 'EOF'
+          import datetime, json, os
+          ipa_path = "build/MixCam-unsigned.ipa"
+          repo = os.environ["GITHUB_REPOSITORY"]
+          run_num = os.environ.get("GITHUB_RUN_NUMBER", "1")
+          sha = os.environ.get("GITHUB_SHA", "")[:7]
+          size = os.path.getsize(ipa_path)
+          now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          source = {
+              "name": "MixCam Releases",
+              "identifier": "com.mixcam.ios.source",
+              "apps": [
+                  {
+                      "name": "MixCam",
+                      "bundleIdentifier": "com.mixcam.ios",
+                      "developerName": "MixCam Team",
+                      "subtitle": "Multi-cam sports camera & Mini-Console",
+                      "localizedDescription": "MixCam v1.5 — mobile camera, Tally OLED, ABR SRT, live VU Peak Hold, and embedded MixStudio Mini-Console.",
+                      "tintColor": "#0284c7",
+                      "versions": [
+                          {
+                              "version": f"1.5.{run_num}",
+                              "date": now_iso,
+                              "size": size,
+                              "downloadURL": f"https://github.com/{repo}/releases/download/latest-ios/MixCam-unsigned.ipa",
+                              "localizedDescription": f"Auto-built from commit {sha} (MixCam CI #{run_num}).",
+                              "minOSVersion": "17.0",
+                          }
+                      ],
+                  }
+              ],
+          }
+          with open("build/altstore-source.json", "w", encoding="utf-8") as f:
+              json.dump(source, f, indent=2, ensure_ascii=False)
+          print("[OK] Generated build/altstore-source.json")
+          EOF
+          gh release view latest-ios >/dev/null 2>&1 || \
+            gh release create latest-ios --title "MixCam iOS (Latest)" --notes "Rolling unsigned IPA build for SideStore / AltStore auto-updates." --latest
+          gh release upload latest-ios build/MixCam-unsigned.ipa build/altstore-source.json --clobber
