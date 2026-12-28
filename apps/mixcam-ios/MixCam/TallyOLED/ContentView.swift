@@ -145,6 +145,9 @@ struct ContentView: View {
     @State private var manualEv: Double = 0.0
     @State private var manualWb: Double = 5200.0
     @State private var manualFocus: Double = 50.0
+    @State private var manualIso: Double = 400.0
+    @State private var manualShutter: Int32 = 120
+    @State private var showChatOverlay = false
     @State private var hudHidden = false
     @StateObject private var bonjour = BonjourDiscovery()
     @State private var focusPoint: CGPoint?
@@ -183,6 +186,21 @@ struct ContentView: View {
                     Text("\(Int(camera.estimatedTempC))°C (\(camera.thermalLabel)) · \(Int(camera.batteryPercent))% · \(camera.isRecording ? "REC fMP4" : "STANDBY")")
                         .font(.footnote.monospaced())
                         .foregroundStyle(.white.opacity(0.65))
+                    if showChatOverlay && !ws.chatOverlayMessages.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(ws.chatOverlayMessages, id: \.self) { msg in
+                                Text(msg)
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                    }
+
                     if let cue = camera.activeCueText {
                         Text("РЕЖИССЁР: \(cue)")
                             .font(.headline.bold())
@@ -343,6 +361,13 @@ struct ContentView: View {
                         }
                         Spacer(minLength: 4)
                         Button {
+                            withAnimation(.easeOut(duration: 0.2)) { showChatOverlay.toggle() }
+                        } label: {
+                            Image(systemName: showChatOverlay ? "bubble.left.fill" : "bubble.left")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(showChatOverlay ? .cyan : .white.opacity(0.85))
+                        }
+                        Button {
                             withAnimation(.easeOut(duration: 0.2)) { hudHidden.toggle() }
                         } label: {
                             Image(systemName: hudHidden ? "eye.slash.fill" : "eye.fill")
@@ -366,6 +391,21 @@ struct ContentView: View {
                     )
                     .padding(.horizontal, 10)
                     .padding(.top, 6)
+
+                    if showChatOverlay && !ws.chatOverlayMessages.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(ws.chatOverlayMessages, id: \.self) { msg in
+                                Text(msg)
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                    }
 
                     if let cue = camera.activeCueText {
                         Text("РЕЖИССЁР: \(cue)")
@@ -517,26 +557,48 @@ struct ContentView: View {
 
                         if showManualWheel {
                             VStack(spacing: 6) {
-                                HStack(spacing: 6) {
-                                    ForEach(["ev", "wb", "focus"], id: \.self) { p in
-                                        Button(p == "ev" ? "EV" : p == "wb" ? "WB (K)" : "FOCUS") {
+                                HStack(spacing: 5) {
+                                    ForEach(["ev", "iso", "wb", "focus"], id: \.self) { p in
+                                        Button(p == "ev" ? "EV" : p == "iso" ? "ISO/S" : p == "wb" ? "WB" : "FOCUS") {
                                             manualParam = p
                                         }
                                         .font(.system(size: 10, weight: .bold))
-                                        .padding(.horizontal, 10)
+                                        .padding(.horizontal, 9)
                                         .padding(.vertical, 4)
                                         .background(manualParam == p ? Color.yellow : Color.black.opacity(0.6))
                                         .foregroundStyle(manualParam == p ? .black : .white)
                                         .clipShape(Capsule())
                                     }
                                     Spacer()
-                                    Text(manualParam == "ev" ? String(format: "%+.1f", manualEv) : manualParam == "wb" ? "\(Int(manualWb))K" : "\(Int(manualFocus))%")
-                                        .font(.caption2.monospaced().bold())
-                                        .foregroundStyle(.yellow)
+                                    Text(
+                                        manualParam == "ev" ? String(format: "%+.1f", manualEv) :
+                                        manualParam == "iso" ? "ISO \(Int(manualIso)) · 1/\(manualShutter)" :
+                                        manualParam == "wb" ? "\(Int(manualWb))K" :
+                                        "\(Int(manualFocus))%"
+                                    )
+                                    .font(.caption2.monospaced().bold())
+                                    .foregroundStyle(.yellow)
                                 }
                                 if manualParam == "ev" {
                                     Slider(value: $manualEv, in: -2.0...2.0, step: 0.1)
                                         .onChange(of: manualEv) { _, v in camera.applyRemoteControl(param: "ev", value: v) }
+                                } else if manualParam == "iso" {
+                                    Slider(value: $manualIso, in: 50...1600, step: 50)
+                                        .onChange(of: manualIso) { _, v in camera.setManualExposure(iso: Float(v), shutterDenom: manualShutter) }
+                                    HStack(spacing: 6) {
+                                        ForEach([Int32(60), Int32(120), Int32(250), Int32(500)], id: \.self) { denom in
+                                            Button("1/\(denom)") {
+                                                manualShutter = denom
+                                                camera.setManualExposure(iso: Float(manualIso), shutterDenom: denom)
+                                            }
+                                            .font(.system(size: 10, weight: .bold))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(manualShutter == denom ? Color.cyan : Color.black.opacity(0.55))
+                                            .foregroundStyle(manualShutter == denom ? .black : .white)
+                                            .clipShape(Capsule())
+                                        }
+                                    }
                                 } else if manualParam == "wb" {
                                     Slider(value: $manualWb, in: 2800...7500, step: 100)
                                         .onChange(of: manualWb) { _, v in camera.applyRemoteControl(param: "wb", value: v) }
@@ -544,6 +606,27 @@ struct ContentView: View {
                                     Slider(value: $manualFocus, in: 0...100, step: 1)
                                         .onChange(of: manualFocus) { _, v in camera.applyRemoteControl(param: "focus", value: v) }
                                 }
+                                // 1-tap camera scene presets (Filmic Pro style)
+                                HStack(spacing: 6) {
+                                    Button("Зал ярк.") {
+                                        manualIso = 200; manualShutter = 120; manualWb = 4200
+                                        camera.setManualExposure(iso: 200, shutterDenom: 120)
+                                        camera.applyRemoteControl(param: "wb", value: 4200)
+                                    }
+                                    Button("Зал тёмн.") {
+                                        manualIso = 800; manualShutter = 120; manualWb = 3800
+                                        camera.setManualExposure(iso: 800, shutterDenom: 120)
+                                        camera.applyRemoteControl(param: "wb", value: 3800)
+                                    }
+                                    Button("Улица") {
+                                        manualIso = 100; manualShutter = 250; manualWb = 5600
+                                        camera.setManualExposure(iso: 100, shutterDenom: 250)
+                                        camera.applyRemoteControl(param: "wb", value: 5600)
+                                    }
+                                }
+                                .font(.system(size: 9.5, weight: .bold))
+                                .buttonStyle(.bordered)
+                                .tint(.white.opacity(0.8))
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)

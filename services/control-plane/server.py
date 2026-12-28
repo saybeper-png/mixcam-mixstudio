@@ -41,6 +41,7 @@ from accelerator import (
     select_execution_target,
 )
 from config import Settings, load_settings
+from mdns_advertiser import MdnsAdvertiser
 from pgm_output import AudioChannelMix, OutputDestination, PgmOutputManager
 from security import (
     Principal,
@@ -356,9 +357,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         task: asyncio.Task[None] | None = None
         if cfg.auto_failover_enabled:
             task = asyncio.create_task(_failover_loop())
+        mdns = MdnsAdvertiser(port=int(os.getenv("MIXCAM_PORT", "8080")), name="MixStudio")
+        mdns.start()
         try:
             yield
         finally:
+            mdns.stop()
             if task is not None:
                 task.cancel()
                 try:

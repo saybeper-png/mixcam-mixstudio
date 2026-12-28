@@ -347,6 +347,26 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    func setManualExposure(iso: Float, shutterDenom: Int32) {
+        guard let device = videoDevice else { return }
+        sessionQueue.async {
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                let clampedIso = max(device.activeFormat.minISO, min(device.activeFormat.maxISO, iso))
+                let rawDur = CMTime(value: 1, timescale: max(30, shutterDenom))
+                let minDur = device.activeFormat.minExposureDuration
+                let maxDur = device.activeFormat.maxExposureDuration
+                let clampedDur = CMTimeClampToRange(rawDur, range: CMTimeRange(start: minDur, end: maxDur))
+                if device.isExposureModeSupported(.custom) {
+                    device.setExposureModeCustom(duration: clampedDur, iso: clampedIso)
+                }
+            } catch {
+                print("[MixCam] Ошибка manual ISO/Shutter: \(error)")
+            }
+        }
+    }
+
     func applyRemoteControl(param: String, value: Double) {
         guard let device = videoDevice else { return }
         sessionQueue.async {

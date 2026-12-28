@@ -15,6 +15,7 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
     @Published var awayScore: Int = 0
     @Published var homeFouls: Int = 0
     @Published var awayFouls: Int = 0
+    @Published var chatOverlayMessages: [String] = []
 
     var onTallyChanged: (@Sendable (TallyState, Bool) -> Void)?
     var onRecordingCommand: (@Sendable (Bool, String?) -> Void)?
@@ -197,7 +198,35 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
             }
             self.sendTelemetry()
             self.pollIntercomLatest()
+            self.pollChatMessages()
         }
+    }
+
+    private func pollChatMessages() {
+        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedToken.isEmpty else { return }
+        let scheme = useTls ? "https" : "http"
+        var comps = URLComponents()
+        comps.scheme = scheme
+        comps.host = serverHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        comps.port = port
+        comps.path = "/api/chat/messages"
+        guard let url = comps.url else { return }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(trimmedToken)", forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            guard let self, let data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let msgs = json["messages"] as? [[String: Any]] else { return }
+            let formatted = msgs.suffix(3).compactMap { m -> String? in
+                guard let text = m["text"] as? String else { return nil }
+                let author = m["author"] as? String ?? "@viewer"
+                return "\(author): \(text)"
+            }
+            Task { @MainActor in
+                self.chatOverlayMessages = formatted
+            }
+        }.resume()
     }
 
     private func pollIntercomLatest() {

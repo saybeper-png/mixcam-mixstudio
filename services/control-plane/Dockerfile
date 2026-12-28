@@ -11,7 +11,7 @@ RUN useradd --create-home --uid 10001 mixcam \
     && mkdir -p /app/data \
     && chown -R mixcam:mixcam /app
 
-COPY --chown=mixcam:mixcam accelerator.py pgm_output.py config.py security.py validator.py store.py server.py send_test_event.py entrypoint.py ./
+COPY --chown=mixcam:mixcam accelerator.py mdns_advertiser.py pgm_output.py config.py security.py validator.py store.py server.py send_test_event.py entrypoint.py ./
 
 USER mixcam
 EXPOSE 8080 8443
