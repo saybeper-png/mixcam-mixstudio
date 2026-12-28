@@ -143,6 +143,7 @@ struct ContentView: View {
     @State private var showGridGuides = false
     @State private var showMiniConsole = false
     @AppStorage("mixcam_app_mode") private var appMode: String = "hybrid"
+    @AppStorage("mixcam_mixer_fps") private var mixerFps: Int = 60
     @State private var showManualWheel = false
     @State private var manualParam: String = "ev"
     @State private var manualEv: Double = 0.0
@@ -527,12 +528,22 @@ struct ContentView: View {
                                     }
                                 }
 
-                                // Live Standalone 1080p60 PGM Mixer status strip (shown when Phone-as-Host is active)
+                                // Live Standalone 1080p60/1080p30 PGM Mixer status strip (shown when Phone-as-Host is active)
                                 if localHub.isRunning {
                                     HStack(spacing: 6) {
-                                        Text("МИКШЕР 1080p60")
-                                            .font(.system(size: 9, weight: .black))
-                                            .foregroundStyle(.cyan)
+                                        Button {
+                                            Haptics.tap()
+                                            let nextFps = (mixerFps == 60) ? 30 : 60
+                                            mixerFps = nextFps
+                                            localHub.mixer.setTargetFps(nextFps)
+                                        } label: {
+                                            Text("МИКШЕР 1080p\(mixerFps) ⇄")
+                                                .font(.system(size: 9, weight: .black))
+                                                .foregroundStyle(.black)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 2)
+                                                .background(mixerFps == 60 ? Color.cyan : Color.yellow, in: Capsule())
+                                        }
                                         Text("PGM К\(localHub.mixer.pgmSlot)")
                                             .font(.system(size: 9, weight: .bold))
                                             .foregroundStyle(.red)
@@ -935,6 +946,7 @@ struct ContentView: View {
         .onAppear {
             camera.requestAndStart(fps: 60)
             camera.refreshMicrophones()
+            localHub.mixer.setTargetFps(mixerFps)
             let baseUrl = "\(ws.useTls ? "https" : "http")://\(ws.serverHost):\(ws.port)"
             localHub.startThumbnailPolling(baseURL: baseUrl)
             let hub = localHub
@@ -1001,9 +1013,22 @@ struct ContentView: View {
                         Toggle("Режим хоста без ПК (порт 8080)", isOn: Binding(
                             get: { localHub.isRunning },
                             set: { on in
-                                if on { localHub.start(port: 8080) } else { localHub.stop() }
+                                if on {
+                                    localHub.mixer.setTargetFps(mixerFps)
+                                    localHub.start(port: 8080)
+                                } else {
+                                    localHub.stop()
+                                }
                             }
                         ))
+                        Picker("Профиль PGM-микшера", selection: $mixerFps) {
+                            Text("1080p60 (плавно)").tag(60)
+                            Text("1080p30 (меньше нагрев)").tag(30)
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: mixerFps) { _, fps in
+                            localHub.mixer.setTargetFps(fps)
+                        }
                         Text(localHub.isRunning ? "Подключайте другие камеры на: \(localHub.localIp):\(localHub.port) · Камер онлайн: \(localHub.connectedPeers)" : "Включите, чтобы этот iPhone стал главным пультом/хабом без ПК и Docker.")
                             .font(.caption2)
                             .foregroundStyle(localHub.isRunning ? .cyan : .secondary)

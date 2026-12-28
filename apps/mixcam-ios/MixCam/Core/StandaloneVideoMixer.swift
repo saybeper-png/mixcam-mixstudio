@@ -37,8 +37,8 @@ public struct MixerStatusSnapshot: Sendable {
 public final class StandaloneVideoMixer: ObservableObject {
     public static let outputWidth = 1920
     public static let outputHeight = 1080
-    public static let targetFps = 60
 
+    @Published public private(set) var targetFps: Int = 60
     @Published public private(set) var isRunning: Bool = false
     @Published public private(set) var pgmSlot: Int = 1
     @Published public private(set) var pvwSlot: Int = 2
@@ -62,6 +62,18 @@ public final class StandaloneVideoMixer: ObservableObject {
     public var onPgmTsPacket: ((Data) -> Void)?
 
     public init() {}
+
+    public func setTargetFps(_ fps: Int) {
+        let valid = (fps == 30) ? 30 : 60
+        lock.lock()
+        let changed = (targetFps != valid)
+        lock.unlock()
+        if changed || Thread.isMainThread {
+            DispatchQueue.main.async {
+                self.targetFps = valid
+            }
+        }
+    }
 
     public func start() {
         lock.lock()
@@ -200,7 +212,7 @@ public final class StandaloneVideoMixer: ObservableObject {
             pgmPacketsForwarded: pgmPacketsForwarded,
             pgmBytesForwarded: pgmBytesForwarded,
             resolution: "\(Self.outputWidth)x\(Self.outputHeight)",
-            targetFps: Self.targetFps,
+            targetFps: targetFps,
             slots: slots
         )
     }

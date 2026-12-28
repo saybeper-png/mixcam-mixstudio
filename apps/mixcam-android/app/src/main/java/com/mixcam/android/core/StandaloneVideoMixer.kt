@@ -14,8 +14,14 @@ import java.util.concurrent.atomic.AtomicLong
 class StandaloneVideoMixer(
     private val targetWidth: Int = 1920,
     private val targetHeight: Int = 1080,
-    private val targetFps: Int = 60
+    initialTargetFps: Int = 60
 ) {
+    @Volatile var targetFps: Int = if (initialTargetFps == 30) 30 else 60
+        private set
+
+    fun setTargetFps(fps: Int) {
+        targetFps = if (fps == 30) 30 else 60
+    }
     private val running = AtomicBoolean(false)
     private val slotBytes = ConcurrentHashMap<Int, Long>()
     private val slotPackets = ConcurrentHashMap<Int, Long>()

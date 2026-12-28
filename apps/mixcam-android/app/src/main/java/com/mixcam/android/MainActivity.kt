@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
     private var hostIp by mutableStateOf("0.0.0.0")
     private var pgmSlot by mutableStateOf(1)
     private var pvwSlot by mutableStateOf(2)
+    private var mixerFps by mutableStateOf(60)
     private val previewBitmaps = mutableStateMapOf<Int, ImageBitmap>()
     private val previewTimestamps = mutableStateMapOf<Int, Long>()
 
@@ -185,6 +186,8 @@ class MainActivity : ComponentActivity() {
         useTls = prefs.getBoolean("use_tls", useTls)
         useHevcTier1 = prefs.getBoolean("use_hevc", useHevcTier1)
         appMode = prefs.getString("app_mode", appMode) ?: appMode
+        mixerFps = if (prefs.getInt("mixer_fps", 60) == 30) 30 else 60
+        localHub.mixer.setTargetFps(mixerFps)
 
         fun savePrefs() {
             prefs.edit()
@@ -195,6 +198,7 @@ class MainActivity : ComponentActivity() {
                 .putBoolean("use_tls", useTls)
                 .putBoolean("use_hevc", useHevcTier1)
                 .putString("app_mode", appMode)
+                .putInt("mixer_fps", mixerFps)
                 .apply()
         }
 
@@ -341,6 +345,13 @@ class MainActivity : ComponentActivity() {
                     hostIp = hostIp,
                     pgmSlot = pgmSlot,
                     pvwSlot = pvwSlot,
+                    mixerFps = mixerFps,
+                    onToggleMixerFps = {
+                        val next = if (mixerFps == 60) 30 else 60
+                        mixerFps = next
+                        localHub.mixer.setTargetFps(next)
+                        savePrefs()
+                    },
                     previewBitmaps = previewBitmaps,
                     previewTimestamps = previewTimestamps,
                     onToggleHost = {
@@ -508,6 +519,8 @@ private fun MixCamScreen(
     hostIp: String,
     pgmSlot: Int,
     pvwSlot: Int,
+    mixerFps: Int,
+    onToggleMixerFps: () -> Unit,
     previewBitmaps: Map<Int, ImageBitmap>,
     previewTimestamps: Map<Int, Long>,
     onToggleHost: () -> Unit,
@@ -1016,7 +1029,7 @@ private fun MixCamScreen(
                                 }
                             }
 
-                            // Live Standalone 1080p60 PGM Mixer status strip (shown when Phone-as-Host is active)
+                            // Live Standalone 1080p60/1080p30 PGM Mixer status strip (shown when Phone-as-Host is active)
                             if (hostRunning) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1026,15 +1039,36 @@ private fun MixCamScreen(
                                         .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "1080p$mixerFps ⇄",
+                                            color = Color.Black,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Black,
+                                            modifier = Modifier
+                                                .background(
+                                                    if (mixerFps == 60) Color(0xFF22D3EE) else Color(0xFFFACC15),
+                                                    RoundedCornerShape(6.dp)
+                                                )
+                                                .clickable {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    onToggleMixerFps()
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                        Text(
+                                            text = "PGM К$pgmSlot · PVW К$pvwSlot",
+                                            color = Color(0xFF22D3EE),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
                                     Text(
-                                        text = "МИКШЕР 1080p60 · PGM К$pgmSlot · PVW К$pvwSlot",
-                                        color = Color(0xFF22D3EE),
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        text = String.format(Locale.US, "%s", miniTransition),
+                                        text = miniTransition,
                                         color = Color.White,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
