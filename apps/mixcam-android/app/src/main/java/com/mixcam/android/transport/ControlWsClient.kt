@@ -17,11 +17,11 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.min
 
 class ControlWsClient(
-    var host: String = "192.168.50.10",
-    var port: Int = 8443,
+    var host: String = "192.168.0.205",
+    var port: Int = 8080,
     var token: String = "",
     var slot: Int = 3,
-    var useTls: Boolean = true
+    var useTls: Boolean = false
 ) {
     private val httpClient = OkHttpClient.Builder()
         .pingInterval(15, TimeUnit.SECONDS)
@@ -46,6 +46,7 @@ class ControlWsClient(
     var onProtocolError: ((Int, String) -> Unit)? = null
     var onIntercomAudio: ((ByteArray) -> Unit)? = null
     var onScoreUpdated: ((Int?, Int?, Int?, Int?) -> Unit)? = null
+    var onClockUpdated: ((Boolean, Int?) -> Unit)? = null
     var telemetryProvider: (() -> AndroidTelemetry?)? = null
 
     fun sendQuickCommand(type: String, payload: JSONObject) {
@@ -220,7 +221,14 @@ class ControlWsClient(
         val as_ = if (payload.has("away_score")) payload.optInt("away_score") else null
         val hf = if (payload.has("home_fouls")) payload.optInt("home_fouls") else null
         val af = if (payload.has("away_fouls")) payload.optInt("away_fouls") else null
-        handler.post { onScoreUpdated?.invoke(hs, as_, hf, af) }
+        val clockRunning = if (payload.has("clock_running")) payload.optBoolean("clock_running") else null
+        val period = if (payload.has("period")) payload.optInt("period") else null
+        handler.post {
+            onScoreUpdated?.invoke(hs, as_, hf, af)
+            if (clockRunning != null) {
+                onClockUpdated?.invoke(clockRunning, period)
+            }
+        }
     }
 
     private fun stopTelemetryLoop() {

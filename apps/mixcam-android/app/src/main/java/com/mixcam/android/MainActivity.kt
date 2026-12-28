@@ -2,6 +2,7 @@ package com.mixcam.android
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
@@ -12,7 +13,9 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.IBinder
+import android.provider.MediaStore
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -23,20 +26,37 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,11 +64,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.mixcam.android.core.VideoCodecProfile
 import com.mixcam.android.transport.ControlWsClient
+import kotlinx.coroutines.delay
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private var captureService: CameraCaptureService? = null
@@ -63,6 +95,9 @@ class MainActivity : ComponentActivity() {
     private var homeScore by mutableStateOf(0)
     private var awayScore by mutableStateOf(0)
     private var homeFouls by mutableStateOf(0)
+    private var clockRunning by mutableStateOf(false)
+    private var period by mutableStateOf(1)
+    private var appMode by mutableStateOf("hybrid") // "camera" | "hybrid" | "console"
     private var horizonDeg by mutableStateOf(0f)
     private var sensorManager: SensorManager? = null
     private val horizonListener = object : SensorEventListener {
@@ -83,11 +118,11 @@ class MainActivity : ComponentActivity() {
     private var activeCueText by mutableStateOf<String?>(null)
     private val cueHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var clearCueRunnable: Runnable? = null
-    private var hostInput by mutableStateOf("192.168.50.10")
-    private var portInput by mutableStateOf("8443")
+    private var hostInput by mutableStateOf("192.168.0.205")
+    private var portInput by mutableStateOf("8080")
     private var slotInput by mutableStateOf("3")
     private var tokenInput by mutableStateOf("")
-    private var useTls by mutableStateOf(true)
+    private var useTls by mutableStateOf(false)
     private var useHevcTier1 by mutableStateOf(false)
     private var permissionsGranted by mutableStateOf(false)
 
@@ -127,6 +162,7 @@ class MainActivity : ComponentActivity() {
         tokenInput = prefs.getString("token", tokenInput) ?: tokenInput
         useTls = prefs.getBoolean("use_tls", useTls)
         useHevcTier1 = prefs.getBoolean("use_hevc", useHevcTier1)
+        appMode = prefs.getString("app_mode", appMode) ?: appMode
 
         fun savePrefs() {
             prefs.edit()
@@ -136,6 +172,7 @@ class MainActivity : ComponentActivity() {
                 .putString("token", tokenInput.trim())
                 .putBoolean("use_tls", useTls)
                 .putBoolean("use_hevc", useHevcTier1)
+                .putString("app_mode", appMode)
                 .apply()
         }
 
@@ -188,6 +225,12 @@ class MainActivity : ComponentActivity() {
                     hf?.let { homeFouls = it }
                 }
             }
+            onClockUpdated = { running, per ->
+                runOnUiThread {
+                    clockRunning = running
+                    per?.let { period = it }
+                }
+            }
             onCameraControl = { param, value ->
                 runOnUiThread {
                     captureService?.applyRemoteControl(param, value)
@@ -218,7 +261,7 @@ class MainActivity : ComponentActivity() {
 
         if (tokenInput.isNotBlank()) {
             wsClient.host = hostInput.trim()
-            wsClient.port = portInput.toIntOrNull() ?: 8443
+            wsClient.port = portInput.toIntOrNull() ?: 8080
             wsClient.slot = (slotInput.toIntOrNull() ?: 3).coerceIn(1, 9)
             wsClient.token = tokenInput.trim()
             wsClient.useTls = useTls
@@ -246,11 +289,20 @@ class MainActivity : ComponentActivity() {
                     homeScore = homeScore,
                     awayScore = awayScore,
                     homeFouls = homeFouls,
+                    clockRunning = clockRunning,
+                    period = period,
+                    appMode = appMode,
+                    onAppModeChange = { nextMode ->
+                        appMode = nextMode
+                        savePrefs()
+                    },
                     onQuickCommand = { type, payload ->
                         if (type == "score.update") {
                             if (payload.has("home_score")) homeScore = payload.optInt("home_score")
                             if (payload.has("away_score")) awayScore = payload.optInt("away_score")
                             if (payload.has("home_fouls")) homeFouls = payload.optInt("home_fouls")
+                            if (payload.has("clock_running")) clockRunning = payload.optBoolean("clock_running")
+                            if (payload.has("period")) period = payload.optInt("period")
                         }
                         wsClient.sendQuickCommand(type, payload)
                     },
@@ -297,7 +349,7 @@ class MainActivity : ComponentActivity() {
                             wsClient.disconnect()
                         } else {
                             wsClient.host = hostInput.trim()
-                            wsClient.port = portInput.toIntOrNull() ?: 8443
+                            wsClient.port = portInput.toIntOrNull() ?: 8080
                             wsClient.slot = (slotInput.toIntOrNull() ?: 3).coerceIn(1, 9)
                             wsClient.token = tokenInput.trim()
                             wsClient.useTls = useTls
@@ -376,6 +428,10 @@ private fun MixCamScreen(
     homeScore: Int,
     awayScore: Int,
     homeFouls: Int,
+    clockRunning: Boolean,
+    period: Int,
+    appMode: String,
+    onAppModeChange: (String) -> Unit,
     onQuickCommand: (String, org.json.JSONObject) -> Unit,
     wsConnected: Boolean,
     pipelineRunning: Boolean,
@@ -400,21 +456,78 @@ private fun MixCamScreen(
     onToggleWs: () -> Unit,
     onToggleOled: () -> Unit
 ) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val borderColor = when (tallyState) {
         "PGM" -> Color.Red
         "PVW" -> Color.Green
         else -> Color.DarkGray
     }
     var showStudioConsole by remember { mutableStateOf(false) }
-    var showMiniConsole by remember { mutableStateOf(false) }
+    var showMiniConsole by remember { mutableStateOf(appMode != "camera") }
+    var hudHidden by remember { mutableStateOf(false) }
+    var showRecordingsDialog by remember { mutableStateOf(false) }
+    var showSettingsFields by remember { mutableStateOf(false) }
     var miniTransition by remember { mutableStateOf("CUT") }
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var recElapsedSec by remember { mutableStateOf(0) }
+    var lastSavedText by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(appMode) {
+        showMiniConsole = appMode != "camera"
+    }
+
+    LaunchedEffect(pipelineRunning) {
+        if (!pipelineRunning) {
+            recElapsedSec = 0
+        } else {
+            while (true) {
+                delay(1000L)
+                recElapsedSec += 1
+            }
+        }
+    }
+
+    fun formatRecTime(sec: Int): String {
+        val h = sec / 3600
+        val m = (sec % 3600) / 60
+        val s = sec % 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+        else String.format(Locale.US, "%02d:%02d", m, s)
+    }
+
+    var dragAccum by remember { mutableStateOf(0f) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .border(width = if (isOledLock) 8.dp else 3.dp, color = borderColor)
+            .pointerInput(isOledLock, showStudioConsole) {
+                if (isOledLock || showStudioConsole) return@pointerInput
+                detectVerticalDragGestures(
+                    onDragStart = { dragAccum = 0f },
+                    onVerticalDrag = { _, dragAmount -> dragAccum += dragAmount },
+                    onDragEnd = {
+                        if (dragAccum < -80f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (hudHidden) {
+                                hudHidden = false
+                            } else {
+                                showMiniConsole = true
+                                if (appMode == "camera") onAppModeChange("hybrid")
+                            }
+                        } else if (dragAccum > 80f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (showMiniConsole && appMode != "console") {
+                                showMiniConsole = false
+                            } else if (appMode != "console") {
+                                hudHidden = !hudHidden
+                            }
+                        }
+                        dragAccum = 0f
+                    }
+                )
+            }
             .then(
                 if (isOledLock) {
                     Modifier.combinedClickable(onClick = {}, onLongClick = onToggleOled)
@@ -423,7 +536,7 @@ private fun MixCamScreen(
                 }
             )
     ) {
-        if (!isOledLock) {
+        if (!isOledLock && appMode != "console") {
             AndroidView(
                 factory = { ctx ->
                     SurfaceView(ctx).apply {
@@ -481,84 +594,308 @@ private fun MixCamScreen(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(if (isOledLock) Color.Black else Color.Black.copy(alpha = 0.55f))
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+        if (isOledLock) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = if (isOledLock) "OLED TALLY · КАМ $slot · $tallyState" else "MixCam Android · $tallyState",
-                    color = borderColor,
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Text(text = statusText, color = Color.LightGray)
-                if (!activeCueText.isNullOrBlank()) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "РЕЖИССЁР: $activeCueText",
-                        color = Color(0xFFFACC15),
-                        style = MaterialTheme.typography.titleMedium
+                        text = "OLED TALLY · КАМ $slot · $tallyState",
+                        color = borderColor,
+                        style = MaterialTheme.typography.headlineSmall
                     )
-                }
-                if (isOledLock) {
                     Text(
                         text = "Удерживайте экран для выхода из Lock-Mode",
                         color = Color.Gray,
                         style = MaterialTheme.typography.bodySmall
                     )
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = host, onValueChange = onHostChange, label = { Text("IP ПК") }, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = port, onValueChange = onPortChange, label = { Text("Порт") }, modifier = Modifier.weight(0.5f))
-                        OutlinedTextField(value = slot, onValueChange = onSlotChange, label = { Text("Слот") }, modifier = Modifier.weight(0.4f))
-                    }
-                    OutlinedTextField(
-                        value = token,
-                        onValueChange = { raw ->
-                            val trimmed = raw.trim()
-                            if (trimmed.startsWith("mixcam://") || trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-                                runCatching {
-                                    val uri = android.net.Uri.parse(trimmed)
-                                    uri.getQueryParameter("host")?.takeIf { it.isNotBlank() }?.let(onHostChange)
-                                    uri.getQueryParameter("port")?.takeIf { it.isNotBlank() }?.let(onPortChange)
-                                    uri.getQueryParameter("slot")?.takeIf { it.isNotBlank() }?.let(onSlotChange)
-                                    val tok = uri.getQueryParameter("token") ?: trimmed
-                                    onTokenChange(tok)
-                                }.onFailure { onTokenChange(raw) }
-                            } else if (trimmed.startsWith("{")) {
-                                runCatching {
-                                    val obj = org.json.JSONObject(trimmed)
-                                    obj.optString("host").takeIf { it.isNotBlank() }?.let(onHostChange)
-                                    if (obj.has("port")) onPortChange(obj.getInt("port").toString())
-                                    if (obj.has("slot")) onSlotChange(obj.getInt("slot").toString())
-                                    obj.optString("token").takeIf { it.isNotBlank() }?.let(onTokenChange)
-                                }.onFailure { onTokenChange(raw) }
-                            } else {
-                                onTokenChange(raw)
-                            }
-                        },
-                        label = { Text("Токен / QR-ссылка (mixcam:// или JSON)") },
-                        modifier = Modifier.fillMaxWidth()
+                }
+            }
+        } else if (hudHidden && appMode != "console") {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp)
+            ) {
+                Button(
+                    onClick = { hudHidden = false },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.65f)),
+                    modifier = Modifier.align(Alignment.TopEnd)
+                ) {
+                    Text("👁", fontSize = 14.sp)
+                }
+                if (pipelineRunning) {
+                    Text(
+                        text = "● REC ${formatRecTime(recElapsedSec)}",
+                        color = Color.Red,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
-                    if (showMiniConsole) {
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (appMode == "console") Color(0xFF0B0E14) else Color.Black.copy(alpha = 0.35f))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Top Glass Status Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = tallyState,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .background(
+                                    when (tallyState) {
+                                        "PGM" -> Color.Red
+                                        "PVW" -> Color(0xFF16A34A)
+                                        else -> Color(0xFF475569)
+                                    },
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                        if (pipelineRunning) {
+                            Text(
+                                text = "● REC ${formatRecTime(recElapsedSec)}",
+                                color = Color(0xFFEF4444),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                        } else {
+                            Text(
+                                text = "КАМ $slot",
+                                color = Color.LightGray,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Text(
+                            text = if (wsConnected) "● $host" else "○ Офлайн",
+                            color = if (wsConnected) Color(0xFF4ADE80) else Color(0xFFFBBF24),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "📁",
+                            fontSize = 14.sp,
+                            modifier = Modifier
+                                .clickable { showRecordingsDialog = true }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                        Text(
+                            text = "⚙",
+                            fontSize = 14.sp,
+                            modifier = Modifier
+                                .clickable { showSettingsFields = !showSettingsFields }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                        if (appMode != "console") {
+                            Text(
+                                text = "👁",
+                                fontSize = 14.sp,
+                                modifier = Modifier
+                                    .clickable { hudHidden = true }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Optional middle section: Director Cue + Settings Form + Status Toast
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (!activeCueText.isNullOrBlank()) {
+                        Text(
+                            text = "РЕЖИССЁР: $activeCueText",
+                            color = Color(0xFFFACC15),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier
+                                .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    if (!lastSavedText.isNullOrBlank()) {
+                        Text(
+                            text = lastSavedText ?: "",
+                            color = Color(0xFF4ADE80),
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    if (showSettingsFields || appMode == "console" && !wsConnected) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color.Black.copy(alpha = 0.65f))
+                                .background(Color(0xE6111827), RoundedCornerShape(12.dp))
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = statusText,
+                                color = Color.LightGray,
+                                fontSize = 11.sp
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(
+                                    value = host,
+                                    onValueChange = onHostChange,
+                                    label = { Text("IP ПК") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = port,
+                                    onValueChange = onPortChange,
+                                    label = { Text("Порт") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(0.48f)
+                                )
+                                OutlinedTextField(
+                                    value = slot,
+                                    onValueChange = onSlotChange,
+                                    label = { Text("Слот") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(0.36f)
+                                )
+                            }
+                            OutlinedTextField(
+                                value = token,
+                                onValueChange = { raw ->
+                                    val trimmed = raw.trim()
+                                    if (trimmed.startsWith("mixcam://") || trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                                        runCatching {
+                                            val uri = android.net.Uri.parse(trimmed)
+                                            uri.getQueryParameter("host")?.takeIf { it.isNotBlank() }?.let(onHostChange)
+                                            uri.getQueryParameter("port")?.takeIf { it.isNotBlank() }?.let(onPortChange)
+                                            uri.getQueryParameter("slot")?.takeIf { it.isNotBlank() }?.let(onSlotChange)
+                                            val tok = uri.getQueryParameter("token") ?: trimmed
+                                            onTokenChange(tok)
+                                        }.onFailure { onTokenChange(raw) }
+                                    } else if (trimmed.startsWith("{")) {
+                                        runCatching {
+                                            val obj = org.json.JSONObject(trimmed)
+                                            obj.optString("host").takeIf { it.isNotBlank() }?.let(onHostChange)
+                                            if (obj.has("port")) onPortChange(obj.getInt("port").toString())
+                                            if (obj.has("slot")) onSlotChange(obj.getInt("slot").toString())
+                                            obj.optString("token").takeIf { it.isNotBlank() }?.let(onTokenChange)
+                                        }.onFailure { onTokenChange(raw) }
+                                    } else {
+                                        onTokenChange(raw)
+                                    }
+                                },
+                                label = { Text("Токен / QR-ссылка") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("WSS", color = Color.LightGray, fontSize = 12.sp)
+                                Switch(checked = useTls, onCheckedChange = onTlsChange)
+                                Text("HEVC", color = Color.LightGray, fontSize = 12.sp)
+                                Switch(checked = useHevcTier1, onCheckedChange = onHevcChange)
+                                Spacer(modifier = Modifier.weight(1f))
+                                TextButton(onClick = { showSettingsFields = false }) {
+                                    Text("Скрыть")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Area: 3-Mode Bar + Native Mini-Console + Compact Camera Dock
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (showMiniConsole || appMode == "console") {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xD90F172A), RoundedCornerShape(14.dp))
                                 .padding(8.dp)
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            // Honest WS Status Pill + Recordings + 3-mode switch
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (wsConnected) "Онлайн · $host" else "Автономно — подключите WS",
+                                    color = if (wsConnected) Color(0xFF4ADE80) else Color(0xFFFBBF24),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    listOf(
+                                        "camera" to "Кам",
+                                        "hybrid" to "Кам+П",
+                                        "console" to "Пульт"
+                                    ).forEach { (modeKey, label) ->
+                                        val active = appMode == modeKey
+                                        Button(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onAppModeChange(modeKey)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(28.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (active) Color(0xFF2563EB) else Color(0xFF334155)
+                                            )
+                                        ) {
+                                            Text(label, fontSize = 10.sp, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Row 1: CAM 1..4 + CUT/MIX
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
                                 (1..4).forEach { camSlot ->
                                     Button(
                                         onClick = {
-                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             val dur = if (miniTransition == "MIX") 500 else 0
                                             onQuickCommand(
                                                 "scene.switch",
@@ -568,96 +905,235 @@ private fun MixCamScreen(
                                                     .put("dur_ms", dur)
                                             )
                                         },
-                                        modifier = Modifier.weight(1f)
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                        modifier = Modifier.weight(1f).height(38.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
                                     ) {
-                                        Text("К$camSlot", maxLines = 1)
+                                        Text("К$camSlot", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                     }
                                 }
                                 Button(
                                     onClick = {
-                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         miniTransition = if (miniTransition == "CUT") "MIX" else "CUT"
                                     },
-                                    modifier = Modifier.weight(1f)
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1f).height(38.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
                                 ) {
-                                    Text(miniTransition, maxLines = 1)
+                                    Text(miniTransition, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+
+                            // Row 2: Score Home +1/-1 & Away +1/-1
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
                                 Button(
                                     onClick = {
-                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onQuickCommand("score.update", org.json.JSONObject().put("home_score", (homeScore - 1).coerceAtLeast(0)))
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(0.65f).height(36.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF14532D))
+                                ) {
+                                    Text("Д-1", fontSize = 11.sp, maxLines = 1)
+                                }
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onQuickCommand("score.update", org.json.JSONObject().put("home_score", homeScore + 1))
                                     },
-                                    modifier = Modifier.weight(1f)
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1.35f).height(36.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
                                 ) {
-                                    Text("ДОМ+$homeScore", maxLines = 1)
+                                    Text("ДОМ+1 ($homeScore)", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                                 Button(
                                     onClick = {
-                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onQuickCommand("score.update", org.json.JSONObject().put("away_score", (awayScore - 1).coerceAtLeast(0)))
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(0.65f).height(36.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E3A8A))
+                                ) {
+                                    Text("Г-1", fontSize = 11.sp, maxLines = 1)
+                                }
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onQuickCommand("score.update", org.json.JSONObject().put("away_score", awayScore + 1))
                                     },
-                                    modifier = Modifier.weight(1f)
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1.35f).height(36.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
                                 ) {
-                                    Text("ГОС+$awayScore", maxLines = 1)
+                                    Text("ГОС+1 ($awayScore)", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
+                            }
+
+                            // Row 3: Clock ▶/⏸, Foul +1, Replay 5s / 12s / 20s
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
                                 Button(
                                     onClick = {
-                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                        onQuickCommand("score.update", org.json.JSONObject().put("home_fouls", homeFouls + 1))
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("ФОЛ:$homeFouls", maxLines = 1)
-                                }
-                                Button(
-                                    onClick = {
-                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                        val sNum = (slot.toIntOrNull() ?: 3).coerceIn(1, 9)
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onQuickCommand(
-                                            "replay.trigger",
+                                            "score.update",
                                             org.json.JSONObject()
-                                                .put("slot", sNum)
-                                                .put("window_sec", 12)
-                                                .put("aspect", "16:9")
-                                                .put("tag", "HIGHLIGHT")
+                                                .put("clock_running", !clockRunning)
+                                                .put("period", period)
                                         )
                                     },
-                                    modifier = Modifier.weight(1f)
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1.1f).height(36.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (clockRunning) Color(0xFFEA580C) else Color(0xFF0F766E)
+                                    )
                                 ) {
-                                    Text("ПОВТОР", maxLines = 1)
+                                    Text(if (clockRunning) "⏸ П$period" else "▶ П$period", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onQuickCommand("score.update", org.json.JSONObject().put("home_fouls", homeFouls + 1))
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
+                                ) {
+                                    Text("ФОЛ:$homeFouls", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                listOf(5, 12, 20).forEach { sec ->
+                                    Button(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val sNum = (slot.toIntOrNull() ?: 3).coerceIn(1, 9)
+                                            onQuickCommand(
+                                                "replay.trigger",
+                                                org.json.JSONObject()
+                                                    .put("slot", sNum)
+                                                    .put("window_sec", sec)
+                                                    .put("aspect", "16:9")
+                                                    .put("tag", "HIGHLIGHT")
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
+                                        modifier = Modifier.weight(0.95f).height(36.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
+                                    ) {
+                                        Text("↺${sec}с", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
                                 }
                             }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("WSS", color = Color.LightGray)
-                        Switch(checked = useTls, onCheckedChange = onTlsChange)
-                        Text("HEVC", color = Color.LightGray)
-                        Switch(checked = useHevcTier1, onCheckedChange = onHevcChange)
-                        Button(onClick = {
-                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            showMiniConsole = !showMiniConsole
-                        }) { Text(if (showMiniConsole) "✕ Мини" else "⚡ Мини", maxLines = 1) }
-                        Button(onClick = {
-                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            onToggleOrientationLock()
-                        }) { Text(if (isOrientationLocked) "🔒" else "↻", maxLines = 1) }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(onClick = {
-                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            onTogglePipeline()
-                        }) { Text(if (pipelineRunning) "Стоп" else "LIVE", maxLines = 1) }
-                        Button(onClick = onToggleAeAf) { Text(if (aeAfLocked) "AE:LOCK" else "AE/AF", maxLines = 1) }
-                        Button(onClick = onToggleWs) { Text(if (wsConnected) "WS OK" else "WS", maxLines = 1) }
-                        Button(onClick = onToggleOled) { Text("OLED", maxLines = 1) }
-                        Button(onClick = { showStudioConsole = true }) { Text("🎛", maxLines = 1) }
-                        Button(onClick = onToggleScopeGrid) { Text(if (showScopeGrid) "Сетка✓" else "Сетка", maxLines = 1) }
+
+                    // Compact Main Dock (always readable, no vertical wrapping)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
+                            .padding(6.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onTogglePipeline()
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1.1f).height(40.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (pipelineRunning) Color(0xFFDC2626) else Color(0xFF2563EB)
+                            )
+                        ) {
+                            Text(if (pipelineRunning) "СТОП" else "LIVE", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onToggleAeAf,
+                            contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f).height(40.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (aeAfLocked) Color(0xFFD97706) else Color(0xFF334155)
+                            )
+                        ) {
+                            Text(if (aeAfLocked) "LOCK" else "AE/AF", fontSize = 10.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showMiniConsole = !showMiniConsole
+                            },
+                            contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f).height(40.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (showMiniConsole) Color(0xFF16A34A) else Color(0xFF334155)
+                            )
+                        ) {
+                            Text(if (showMiniConsole) "✕ Мин" else "⚡ Мин", fontSize = 10.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = { showStudioConsole = true },
+                            contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(0.9f).height(40.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+                        ) {
+                            Text("🎛 Web", fontSize = 10.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onToggleWs,
+                            contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(0.85f).height(40.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (wsConnected) Color(0xFF15803D) else Color(0xFFB45309)
+                            )
+                        ) {
+                            Text(if (wsConnected) "WS✓" else "WS", fontSize = 10.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onToggleScopeGrid,
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(0.75f).height(40.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (showScopeGrid) Color(0xFF475569) else Color(0xFF1E293B)
+                            )
+                        ) {
+                            Text("#", fontSize = 12.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onToggleOrientationLock()
+                            },
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(0.7f).height(40.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isOrientationLocked) Color(0xFF475569) else Color(0xFF1E293B)
+                            )
+                        ) {
+                            Text(if (isOrientationLocked) "🔒" else "↻", fontSize = 12.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onToggleOled,
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(0.75f).height(40.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
+                        ) {
+                            Text("☾", fontSize = 12.sp, maxLines = 1)
+                        }
                     }
                 }
             }
+        }
+
+        if (showRecordingsDialog) {
+            RecordingsDialog(
+                context = context,
+                onDismiss = { showRecordingsDialog = false },
+                onStatusMessage = { msg -> lastSavedText = msg }
+            )
         }
 
         if (showStudioConsole) {
@@ -691,5 +1167,131 @@ private fun MixCamScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RecordingsDialog(
+    context: Context,
+    onDismiss: () -> Unit,
+    onStatusMessage: (String) -> Unit
+) {
+    val recRoot = remember { File(context.filesDir, "recordings") }
+    var files by remember {
+        mutableStateOf(
+            recRoot.takeIf { it.exists() }
+                ?.walkTopDown()
+                ?.filter { it.isFile && it.extension.equals("mp4", ignoreCase = true) }
+                ?.sortedByDescending { it.lastModified() }
+                ?.toList()
+                ?: emptyList()
+        )
+    }
+    var localInfo by remember { mutableStateOf<String?>(null) }
+    val dateFmt = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
+
+    fun refreshList() {
+        files = recRoot.takeIf { it.exists() }
+            ?.walkTopDown()
+            ?.filter { it.isFile && it.extension.equals("mp4", ignoreCase = true) }
+            ?.sortedByDescending { it.lastModified() }
+            ?.toList()
+            ?: emptyList()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("📁 Записи (${files.size})") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Хранилище: filesDir/recordings",
+                    fontSize = 11.sp,
+                    color = Color.Gray
+                )
+                localInfo?.let {
+                    Text(it, fontSize = 12.sp, color = Color(0xFF16A34A))
+                }
+                if (files.isEmpty()) {
+                    Text("Пока нет записанных файлов .mp4", fontSize = 13.sp)
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.heightIn(max = 280.dp)
+                    ) {
+                        items(files, key = { it.absolutePath }) { file ->
+                            val sizeMb = file.length() / (1024.0 * 1024.0)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0x14000000), RoundedCornerShape(8.dp))
+                                    .padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(file.name, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = String.format(Locale.US, "%.1f МБ · %s", sizeMb, dateFmt.format(Date(file.lastModified()))),
+                                    fontSize = 11.sp,
+                                    color = Color.Gray
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Button(
+                                        onClick = {
+                                            val resultMsg = saveMp4ToGallery(context, file)
+                                            localInfo = resultMsg
+                                            onStatusMessage(resultMsg)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Text("В Галерею", fontSize = 11.sp)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (file.delete()) {
+                                                localInfo = "Удалён: ${file.name}"
+                                                refreshList()
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Text("Удалить", fontSize = 11.sp, color = Color.Red)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Закрыть")
+            }
+        }
+    )
+}
+
+private fun saveMp4ToGallery(context: Context, file: File): String {
+    return runCatching {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/MixCam")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            ?: return "Ошибка: не удалось создать запись в Галерее"
+        resolver.openOutputStream(uri)?.use { out ->
+            file.inputStream().use { inp -> inp.copyTo(out) }
+        } ?: return "Ошибка: поток Галереи недоступен"
+        values.clear()
+        values.put(MediaStore.Video.Media.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        "Сохранено в Movies/MixCam/${file.name}"
+    }.getOrElse { err ->
+        "Ошибка сохранения: ${err.message}"
     }
 }
