@@ -133,6 +133,7 @@ private struct ProHudButton: View {
 }
 
 struct ContentView: View {
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @EnvironmentObject var camera: CameraManager
     @EnvironmentObject var ws: ControlWebSocketClient
     @State private var showConnectSheet = false
@@ -719,91 +720,88 @@ struct ContentView: View {
                             .padding(.bottom, 2)
                         }
 
-                        // Adaptive Glass Toolbar (2x4 Portrait, 1x8 Landscape)
-                        GeometryReader { barGeo in
-                            let isLandscape = barGeo.size.width > 560
-                            let columns = Array(
-                                repeating: GridItem(.flexible(), spacing: 6),
-                                count: isLandscape ? 8 : 4
-                            )
-                            LazyVGrid(columns: columns, spacing: 6) {
-                                ProHudButton(
-                                    icon: "dot.radiowaves.left.and.right",
-                                    title: camera.isStreaming ? "СТОП" : "LIVE",
-                                    activeColor: camera.isStreaming ? .red.opacity(0.88) : .blue.opacity(0.85)
-                                ) {
-                                    Haptics.heavy()
-                                    if camera.isStreaming {
-                                        camera.stopStreaming()
-                                    } else {
-                                        let profile: VideoCodecProfile = useHevc ? .hevc1080p60 : .h2641080p60
-                                        camera.startStreaming(
-                                            host: ws.serverHost,
-                                            port: srtPort,
-                                            slot: ws.slot,
-                                            passphrase: srtPassphrase,
-                                            profile: profile
-                                        )
-                                    }
-                                }
-                                ProHudButton(
-                                    icon: camera.isRecording ? "stop.circle.fill" : "record.circle",
-                                    title: camera.isRecording ? "СТОП" : "REC",
-                                    activeColor: camera.isRecording ? .red.opacity(0.88) : nil
-                                ) {
-                                    Haptics.heavy()
-                                    if camera.isRecording { camera.stopRecording() }
-                                    else { camera.startRecording(matchId: camera.currentMatchId) }
-                                }
-                                ProHudButton(
-                                    icon: camera.isAeAfLocked ? "lock.fill" : "lock.open",
-                                    title: "AE/AF",
-                                    activeColor: camera.isAeAfLocked ? .yellow.opacity(0.88) : nil,
-                                    foreground: camera.isAeAfLocked ? .black : .white
-                                ) {
-                                    camera.toggleExposureFocusLock()
-                                }
-                                ProHudButton(icon: "moon.fill", title: "OLED") {
-                                    camera.setOledLockMode(true)
-                                }
-                                ProHudButton(
-                                    icon: "slider.horizontal.3",
-                                    title: "Пульт",
-                                    activeColor: showMiniConsole || appMode == "console" ? .green.opacity(0.85) : .blue.opacity(0.82)
-                                ) {
-                                    Haptics.tap()
-                                    if appMode == "console" {
-                                        appMode = "hybrid"
-                                        camera.resumeSession()
-                                        showMiniConsole = true
-                                    } else {
-                                        withAnimation(.spring(duration: 0.25)) { showMiniConsole.toggle() }
-                                    }
-                                }
-                                ProHudButton(
-                                    icon: "grid",
-                                    title: "Сетка",
-                                    activeColor: showGridGuides ? .green.opacity(0.8) : nil
-                                ) {
-                                    showGridGuides.toggle()
-                                }
-                                ProHudButton(icon: "gearshape.fill", title: "Настр.") {
-                                    showConnectSheet = true
-                                }
-                                ProHudButton(
-                                    icon: ws.isConnected ? "wifi" : "wifi.slash",
-                                    title: ws.isConnected ? "WS OK" : "WS",
-                                    activeColor: ws.isConnected ? .green.opacity(0.75) : .orange.opacity(0.78)
-                                ) {
-                                    if ws.isConnected { ws.disconnect() }
-                                    else if ws.token.isEmpty { showConnectSheet = true }
-                                    else { ws.connect() }
+                        // Adaptive Glass Toolbar (2x4 Portrait, 1x8 Landscape — natural height, flush to bottom!)
+                        let isLandscapeBar = (verticalSizeClass == .compact)
+                        let columns = Array(
+                            repeating: GridItem(.flexible(), spacing: 6),
+                            count: isLandscapeBar ? 8 : 4
+                        )
+                        LazyVGrid(columns: columns, spacing: 6) {
+                            ProHudButton(
+                                icon: "dot.radiowaves.left.and.right",
+                                title: camera.isStreaming ? "СТОП" : "LIVE",
+                                activeColor: camera.isStreaming ? .red.opacity(0.88) : .blue.opacity(0.85)
+                            ) {
+                                Haptics.heavy()
+                                if camera.isStreaming {
+                                    camera.stopStreaming()
+                                } else {
+                                    let profile: VideoCodecProfile = useHevc ? .hevc1080p60 : .h2641080p60
+                                    camera.startStreaming(
+                                        host: ws.serverHost,
+                                        port: srtPort,
+                                        slot: ws.slot,
+                                        passphrase: srtPassphrase,
+                                        profile: profile
+                                    )
                                 }
                             }
-                            .padding(.horizontal, 10)
+                            ProHudButton(
+                                icon: camera.isRecording ? "stop.circle.fill" : "record.circle",
+                                title: camera.isRecording ? "СТОП" : "REC",
+                                activeColor: camera.isRecording ? .red.opacity(0.88) : nil
+                            ) {
+                                Haptics.heavy()
+                                if camera.isRecording { camera.stopRecording() }
+                                else { camera.startRecording(matchId: camera.currentMatchId) }
+                            }
+                            ProHudButton(
+                                icon: camera.isAeAfLocked ? "lock.fill" : "lock.open",
+                                title: "AE/AF",
+                                activeColor: camera.isAeAfLocked ? .yellow.opacity(0.88) : nil,
+                                foreground: camera.isAeAfLocked ? .black : .white
+                            ) {
+                                camera.toggleExposureFocusLock()
+                            }
+                            ProHudButton(icon: "moon.fill", title: "OLED") {
+                                camera.setOledLockMode(true)
+                            }
+                            ProHudButton(
+                                icon: "slider.horizontal.3",
+                                title: "Пульт",
+                                activeColor: showMiniConsole || appMode == "console" ? .green.opacity(0.85) : .blue.opacity(0.82)
+                            ) {
+                                Haptics.tap()
+                                if appMode == "console" {
+                                    appMode = "hybrid"
+                                    camera.resumeSession()
+                                    showMiniConsole = true
+                                } else {
+                                    withAnimation(.spring(duration: 0.25)) { showMiniConsole.toggle() }
+                                }
+                            }
+                            ProHudButton(
+                                icon: "grid",
+                                title: "Сетка",
+                                activeColor: showGridGuides ? .green.opacity(0.8) : nil
+                            ) {
+                                showGridGuides.toggle()
+                            }
+                            ProHudButton(icon: "gearshape.fill", title: "Настр.") {
+                                showConnectSheet = true
+                            }
+                            ProHudButton(
+                                icon: ws.isConnected ? "wifi" : "wifi.slash",
+                                title: ws.isConnected ? "WS OK" : "WS",
+                                activeColor: ws.isConnected ? .green.opacity(0.75) : .orange.opacity(0.78)
+                            ) {
+                                if ws.isConnected { ws.disconnect() }
+                                else if ws.token.isEmpty { showConnectSheet = true }
+                                else { ws.connect() }
+                            }
                         }
-                        .frame(height: 98)
-                        .padding(.bottom, 6)
+                        .padding(.horizontal, isLandscapeBar ? 12 : 10)
+                        .padding(.bottom, isLandscapeBar ? 4 : 6)
                     } else {
                         Spacer()
                     }
