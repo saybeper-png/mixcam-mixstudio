@@ -285,13 +285,20 @@ struct ContentView: View {
                                         if value.translation.height < -44 {
                                             Haptics.tap()
                                             withAnimation(.snappy(duration: 0.25)) {
-                                                hudHidden = false
-                                                showMiniConsole = true
+                                                if hudHidden {
+                                                    hudHidden = false
+                                                } else if !showMiniConsole {
+                                                    showMiniConsole = true
+                                                } else {
+                                                    showManualWheel = true
+                                                }
                                             }
                                         } else if value.translation.height > 44 {
                                             Haptics.tap()
                                             withAnimation(.snappy(duration: 0.25)) {
-                                                if showMiniConsole {
+                                                if showManualWheel {
+                                                    showManualWheel = false
+                                                } else if showMiniConsole {
                                                     showMiniConsole = false
                                                 } else {
                                                     hudHidden = true
@@ -612,49 +619,29 @@ struct ContentView: View {
                                             .padding(.vertical, 3)
                                             .background(localHub.isRunning ? Color.cyan : Color.black.opacity(0.55), in: Capsule())
                                     }
-                                    Button {
-                                        Haptics.tap()
-                                        showRecordingsSheet = true
-                                    } label: {
-                                        Label("Записи", systemImage: "folder.fill")
-                                            .font(.system(size: 10, weight: .bold))
-                                            .foregroundStyle(.cyan)
-                                    }
-                                }
-
-                                // Live Standalone 1080p60/1080p30 PGM Mixer status strip (shown when Phone-as-Host is active)
-                                if localHub.isRunning {
-                                    HStack(spacing: 6) {
+                                    if localHub.isRunning {
                                         Button {
                                             Haptics.tap()
                                             let nextFps = (mixerFps == 60) ? 30 : 60
                                             mixerFps = nextFps
                                             localHub.mixer.setTargetFps(nextFps)
                                         } label: {
-                                            Text("МИКШЕР 1080p\(mixerFps) ⇄")
+                                            Text("1080p\(mixerFps) ⇄")
                                                 .font(.system(size: 9, weight: .black))
                                                 .foregroundStyle(.black)
-                                                .padding(.horizontal, 5)
-                                                .padding(.vertical, 2)
-                                                .background(mixerFps == 60 ? Color.cyan : Color.yellow, in: Capsule())
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 3)
+                                                .background(mixerFps == 60 ? Color.green : Color.yellow, in: Capsule())
                                         }
-                                        Text("PGM К\(localHub.mixer.pgmSlot)")
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(.red)
-                                        Text("PVW К\(localHub.mixer.pvwSlot)")
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(.green)
-                                        Text(localHub.mixer.transition.rawValue)
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(.white.opacity(0.9))
-                                        Spacer()
-                                        Text(String(format: "%.1f Mbps · TS %lld", localHub.mixer.bitrateMbps, localHub.mixer.pgmPacketsForwarded))
-                                            .font(.system(size: 9, design: .monospaced))
-                                            .foregroundStyle(.white.opacity(0.8))
                                     }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
+                                    Button {
+                                        Haptics.tap()
+                                        showRecordingsSheet = true
+                                    } label: {
+                                        Label("Записи", systemImage: "folder.fill")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(.white.opacity(0.9))
+                                    }
                                 }
 
                                 // Row 1: Live Preview Thumbnail Cards K1..K4 + CUT/MIX
@@ -746,14 +733,14 @@ struct ContentView: View {
                                         ws.homeScore = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
                                     }
-                                    ProHudButton(icon: "bolt.circle.fill", title: "ГОЛ+12с", activeColor: .pink.opacity(0.85)) {
+                                    ProHudButton(icon: "bolt.circle.fill", title: "ГОЛ+12с", activeColor: .purple.opacity(0.88)) {
                                         Haptics.heavy()
                                         let next = ws.homeScore + 1
                                         ws.homeScore = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
                                         ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "GOAL"])
                                     }
-                                    ProHudButton(icon: "soccerball.inverse", title: "ГОСТЬ +1 (\(ws.awayScore))", activeColor: .cyan.opacity(0.82)) {
+                                    ProHudButton(icon: "soccerball.inverse", title: "ГОСТЬ +1 (\(ws.awayScore))", activeColor: .green.opacity(0.68)) {
                                         Haptics.heavy()
                                         let next = ws.awayScore + 1
                                         ws.awayScore = next

@@ -664,18 +664,20 @@ private fun MixCamScreen(
                     onDragEnd = {
                         if (dragAccum < -80f) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            if (hudHidden) {
-                                hudHidden = false
-                            } else {
-                                showMiniConsole = true
-                                if (appMode == "camera") onAppModeChange("hybrid")
+                            when {
+                                hudHidden -> hudHidden = false
+                                !showMiniConsole -> {
+                                    showMiniConsole = true
+                                    if (appMode == "camera") onAppModeChange("hybrid")
+                                }
+                                else -> showSettingsFields = true
                             }
                         } else if (dragAccum > 80f) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            if (showMiniConsole && appMode != "console") {
-                                showMiniConsole = false
-                            } else if (appMode != "console") {
-                                hudHidden = !hudHidden
+                            when {
+                                showSettingsFields -> showSettingsFields = false
+                                showMiniConsole && appMode != "console" -> showMiniConsole = false
+                                appMode != "console" -> hudHidden = true
                             }
                         }
                         dragAccum = 0f
@@ -1117,6 +1119,24 @@ private fun MixCamScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    if (hostRunning) {
+                                        Text(
+                                            text = "1080p$mixerFps ⇄",
+                                            color = Color.Black,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Black,
+                                            modifier = Modifier
+                                                .background(
+                                                    if (mixerFps == 60) Color(0xFF22C55E) else Color(0xFFFACC15),
+                                                    RoundedCornerShape(6.dp)
+                                                )
+                                                .clickable {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    onToggleMixerFps()
+                                                }
+                                                .padding(horizontal = 5.dp, vertical = 3.dp)
+                                        )
+                                    }
                                     Button(
                                         onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1125,7 +1145,7 @@ private fun MixCamScreen(
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                         modifier = Modifier.height(26.dp),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (hostRunning) Color(0xFF0891B2) else Color(0xFF334155)
+                                            containerColor = if (hostRunning) Color(0xFFDC2626) else Color(0xFF1F2937)
                                         )
                                     ) {
                                         Text(if (hostRunning) "Хост✓" else "Хост", fontSize = 10.sp, maxLines = 1)
@@ -1150,54 +1170,6 @@ private fun MixCamScreen(
                                             Text(label, fontSize = 10.sp, maxLines = 1)
                                         }
                                     }
-                                }
-                            }
-
-                            // Live Standalone 1080p60/1080p30 PGM Mixer status strip (shown when Phone-as-Host is active)
-                            if (hostRunning) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "1080p$mixerFps ⇄",
-                                            color = Color.Black,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Black,
-                                            modifier = Modifier
-                                                .background(
-                                                    if (mixerFps == 60) Color(0xFF22D3EE) else Color(0xFFFACC15),
-                                                    RoundedCornerShape(6.dp)
-                                                )
-                                                .clickable {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    onToggleMixerFps()
-                                                }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                        Text(
-                                            text = "PGM К$pgmSlot · PVW К$pvwSlot",
-                                            color = Color(0xFF22D3EE),
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1
-                                        )
-                                    }
-                                    Text(
-                                        text = miniTransition,
-                                        color = Color.White,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
                                 }
                             }
 
@@ -1338,7 +1310,7 @@ private fun MixCamScreen(
                                     },
                                     contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
                                     modifier = Modifier.weight(1.0f).height(36.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDB2777))
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
                                 ) {
                                     Text("ГОЛ+12с", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
@@ -1349,7 +1321,7 @@ private fun MixCamScreen(
                                     },
                                     contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
                                     modifier = Modifier.weight(0.65f).height(36.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E3A8A))
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F2937))
                                 ) {
                                     Text("Г-1", fontSize = 11.sp, maxLines = 1)
                                 }
@@ -1360,7 +1332,7 @@ private fun MixCamScreen(
                                     },
                                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                                     modifier = Modifier.weight(1.35f).height(36.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D))
                                 ) {
                                     Text("ГОС+1 ($awayScore)", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
