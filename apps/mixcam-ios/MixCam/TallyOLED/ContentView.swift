@@ -152,6 +152,8 @@ struct ContentView: View {
     @State private var manualIso: Double = 400.0
     @State private var manualShutter: Int32 = 120
     @State private var showChatOverlay = false
+    @State private var showZebraGuides = false
+    @State private var intercomStatusText: String?
     @State private var hudHidden = false
     @State private var latestVersionText: String?
     @State private var latestDownloadUrl: URL?
@@ -206,6 +208,37 @@ struct ContentView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12)
+                    }
+
+                    if let ist = intercomStatusText {
+                        Text(ist)
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(.black.opacity(0.75), in: Capsule())
+                            .foregroundStyle(.green)
+                    }
+
+                    if showZebraGuides {
+                        GeometryReader { geo in
+                            Path { p in
+                                let step: CGFloat = 24
+                                var x: CGFloat = -geo.size.height
+                                while x < geo.size.width + geo.size.height {
+                                    p.move(to: CGPoint(x: x, y: 0))
+                                    p.addLine(to: CGPoint(x: x + geo.size.height, y: geo.size.height))
+                                    x += step
+                                }
+                            }
+                            .stroke(.cyan.opacity(0.18), lineWidth: 1)
+                        }
+                        .frame(height: 28)
+                        .overlay(
+                            Text("ZEBRA / FOCUS ASSIST ON · ISO \(Int(manualIso)) · 1/\(manualShutter) · \(Int(manualWb))K")
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.yellow)
+                        )
+                        .allowsHitTesting(false)
                     }
 
                     if let cue = camera.activeCueText {
@@ -367,6 +400,11 @@ struct ContentView: View {
                             Text(String(format: "%.1fM", camera.currentBitrateMbps))
                                 .foregroundStyle(.cyan)
                         }
+                        if ws.isConnected && ws.measuredRttMs > 0 {
+                            let rtt = Int(ws.measuredRttMs)
+                            Text("\(rtt)ms")
+                                .foregroundStyle(rtt < 40 ? .green : (rtt < 100 ? .yellow : .red))
+                        }
                         // Live Microphone VU-bar with Peak Hold marker
                         ZStack(alignment: .leading) {
                             Capsule().fill(.white.opacity(0.22)).frame(width: 38, height: 6)
@@ -395,6 +433,33 @@ struct ContentView: View {
                             }
                         }
                         Spacer(minLength: 4)
+                        Button {
+                            Haptics.tap()
+                            let scheme = ws.useTls ? "https" : "http"
+                            guard let url = URL(string: "\(scheme)://\(ws.serverHost):\(ws.port)/api/intercom/livekit-token?identity=cam\(ws.slot)&room=mixcam") else { return }
+                            intercomStatusText = "Интерком: запрос токена…"
+                            var req = URLRequest(url: url, timeoutInterval: 3.0)
+                            if !ws.token.isEmpty {
+                                req.setValue("Bearer \(ws.token)", forHTTPHeaderField: "Authorization")
+                            }
+                            URLSession.shared.dataTask(with: req) { data, resp, err in
+                                DispatchQueue.main.async {
+                                    if let http = resp as? HTTPURLResponse, http.statusCode == 200, data != nil {
+                                        intercomStatusText = "🎙 LiveKit готов (cam\(ws.slot))"
+                                    } else {
+                                        intercomStatusText = "Интерком: \(err?.localizedDescription ?? "недоступен")"
+                                    }
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .seconds(3))
+                                        intercomStatusText = nil
+                                    }
+                                }
+                            }.resume()
+                        } label: {
+                            Image(systemName: intercomStatusText != nil ? "mic.fill" : "mic")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(intercomStatusText != nil ? .green : .white.opacity(0.85))
+                        }
                         Button {
                             withAnimation(.easeOut(duration: 0.2)) { showChatOverlay.toggle() }
                         } label: {
@@ -440,6 +505,37 @@ struct ContentView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12)
+                    }
+
+                    if let ist = intercomStatusText {
+                        Text(ist)
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(.black.opacity(0.75), in: Capsule())
+                            .foregroundStyle(.green)
+                    }
+
+                    if showZebraGuides {
+                        GeometryReader { geo in
+                            Path { p in
+                                let step: CGFloat = 24
+                                var x: CGFloat = -geo.size.height
+                                while x < geo.size.width + geo.size.height {
+                                    p.move(to: CGPoint(x: x, y: 0))
+                                    p.addLine(to: CGPoint(x: x + geo.size.height, y: geo.size.height))
+                                    x += step
+                                }
+                            }
+                            .stroke(.cyan.opacity(0.18), lineWidth: 1)
+                        }
+                        .frame(height: 28)
+                        .overlay(
+                            Text("ZEBRA / FOCUS ASSIST ON · ISO \(Int(manualIso)) · 1/\(manualShutter) · \(Int(manualWb))K")
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.yellow)
+                        )
+                        .allowsHitTesting(false)
                     }
 
                     if let cue = camera.activeCueText {
@@ -638,7 +734,7 @@ struct ContentView: View {
                                     .frame(maxWidth: 52)
                                 }
 
-                                // Row 2: Live Score (Home +1/-1, Away +1/-1)
+                                // Row 2: Live Score (Home +1/-1, Away +1/-1) + 1-tap Goal+Replay combo
                                 HStack(spacing: 6) {
                                     ProHudButton(icon: "minus.circle", title: "ДОМ", activeColor: .black.opacity(0.65)) {
                                         Haptics.tap()
@@ -651,6 +747,13 @@ struct ContentView: View {
                                         let next = ws.homeScore + 1
                                         ws.homeScore = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
+                                    }
+                                    ProHudButton(icon: "bolt.circle.fill", title: "ГОЛ+12с", activeColor: .pink.opacity(0.85)) {
+                                        Haptics.heavy()
+                                        let next = ws.homeScore + 1
+                                        ws.homeScore = next
+                                        ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
+                                        ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "GOAL"])
                                     }
                                     ProHudButton(icon: "soccerball.inverse", title: "ГОСТЬ +1 (\(ws.awayScore))", activeColor: .cyan.opacity(0.82)) {
                                         Haptics.heavy()
@@ -749,6 +852,17 @@ struct ContentView: View {
                                     .frame(minWidth: 34, minHeight: 30)
                                     .background(showManualWheel ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.ultraThinMaterial))
                                     .foregroundStyle(showManualWheel ? .black : .white)
+                                    .clipShape(Capsule())
+                            }
+                            Button {
+                                Haptics.tap()
+                                withAnimation(.easeOut(duration: 0.2)) { showZebraGuides.toggle() }
+                            } label: {
+                                Text("ZEB")
+                                    .font(.system(size: 9.5, weight: .black))
+                                    .frame(minWidth: 32, minHeight: 30)
+                                    .background(showZebraGuides ? AnyShapeStyle(Color.cyan) : AnyShapeStyle(.ultraThinMaterial))
+                                    .foregroundStyle(showZebraGuides ? .black : .white)
                                     .clipShape(Capsule())
                             }
                             Button {

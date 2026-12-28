@@ -562,6 +562,9 @@ private fun MixCamScreen(
     var hudHidden by remember { mutableStateOf(false) }
     var showRecordingsDialog by remember { mutableStateOf(false) }
     var showSettingsFields by remember { mutableStateOf(false) }
+    var showZebraAssist by remember { mutableStateOf(false) }
+    var selectedZoom by remember { mutableStateOf(1f) }
+    var intercomToast by remember { mutableStateOf<String?>(null) }
     var miniTransition by remember { mutableStateOf("CUT") }
     var recElapsedSec by remember { mutableStateOf(0) }
     var lastSavedText by remember { mutableStateOf<String?>(null) }
@@ -826,6 +829,49 @@ private fun MixCamScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
+                            text = "🎙",
+                            fontSize = 14.sp,
+                            modifier = Modifier
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    intercomToast = "Интерком: запрос LiveKit токена…"
+                                    val scheme = if (useTls) "https" else "http"
+                                    val urlStr = "$scheme://${host.trim()}:${port.trim()}/api/intercom/livekit-token?identity=cam$slot&room=mixcam"
+                                    Thread {
+                                        val msg = runCatching {
+                                            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                                                connectTimeout = 2500
+                                                readTimeout = 2500
+                                                if (token.isNotBlank()) {
+                                                    setRequestProperty("Authorization", "Bearer ${token.trim()}")
+                                                }
+                                            }
+                                            try {
+                                                if (conn.responseCode == 200) "🎙 LiveKit готов (cam$slot)"
+                                                else "Интерком: HTTP ${conn.responseCode}"
+                                            } finally {
+                                                conn.disconnect()
+                                            }
+                                        }.getOrElse { "Интерком: недоступен" }
+                                        intercomToast = msg
+                                    }.start()
+                                }
+                                .padding(horizontal = 3.dp, vertical = 2.dp)
+                        )
+                        Text(
+                            text = "ZEB",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (showZebraAssist) Color.Black else Color.LightGray,
+                            modifier = Modifier
+                                .background(
+                                    if (showZebraAssist) Color(0xFF22D3EE) else Color.Transparent,
+                                    RoundedCornerShape(4.dp)
+                                )
+                                .clickable { showZebraAssist = !showZebraAssist }
+                                .padding(horizontal = 3.dp, vertical = 2.dp)
+                        )
+                        Text(
                             text = "📁",
                             fontSize = 14.sp,
                             modifier = Modifier
@@ -860,6 +906,30 @@ private fun MixCamScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    if (!intercomToast.isNullOrBlank()) {
+                        Text(
+                            text = intercomToast ?: "",
+                            color = Color(0xFF4ADE80),
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
+                                .clickable { intercomToast = null }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    if (showZebraAssist) {
+                        Text(
+                            text = "ZEBRA / FOCUS ASSIST ON · ZOOM ${String.format(Locale.US, "%.0f×", selectedZoom)}",
+                            color = Color(0xFFFACC15),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .background(Color(0x880891B2), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+
                     if (!activeCueText.isNullOrBlank()) {
                         Text(
                             text = "РЕЖИССЁР: $activeCueText",
@@ -1192,10 +1262,31 @@ private fun MixCamScreen(
                                         onQuickCommand("score.update", org.json.JSONObject().put("home_score", homeScore + 1))
                                     },
                                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                                    modifier = Modifier.weight(1.35f).height(36.dp),
+                                    modifier = Modifier.weight(1.1f).height(36.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
                                 ) {
-                                    Text("ДОМ+1 ($homeScore)", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text("ДОМ+1($homeScore)", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        val sNum = (slot.toIntOrNull() ?: 3).coerceIn(1, 9)
+                                        onQuickCommand("score.update", org.json.JSONObject().put("home_score", homeScore + 1))
+                                        onQuickCommand(
+                                            "replay.trigger",
+                                            org.json.JSONObject()
+                                                .put("slot", sNum)
+                                                .put("window_sec", 12)
+                                                .put("aspect", "16:9")
+                                                .put("tag", "GOAL")
+                                        )
+                                        lastSavedText = "ГОЛ + повтор 12с отправлен"
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1.0f).height(36.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDB2777))
+                                ) {
+                                    Text("ГОЛ+12с", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                                 Button(
                                     onClick = {
@@ -1277,6 +1368,45 @@ private fun MixCamScreen(
                         }
                     }
 
+                    // Compact Zoom Pill Row (1x / 2x / 3x)
+                    if (appMode != "console") {
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            listOf(1f, 2f, 3f).forEach { z ->
+                                val active = kotlin.math.abs(selectedZoom - z) < 0.25f
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        selectedZoom = z
+                                        onQuickCommand(
+                                            "camera.control",
+                                            org.json.JSONObject()
+                                                .put("slot", (slot.toIntOrNull() ?: 3).coerceIn(1, 9))
+                                                .put("param", "zoom")
+                                                .put("value", z.toDouble())
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier.padding(horizontal = 3.dp).height(26.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (active) Color(0xFFFACC15) else Color(0x99000000)
+                                    )
+                                ) {
+                                    Text(
+                                        text = String.format(Locale.US, "%.0f×", z),
+                                        color = if (active) Color.Black else Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Compact Main Dock (always readable, no vertical wrapping)
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1286,18 +1416,37 @@ private fun MixCamScreen(
                             .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
                             .padding(6.dp)
                     ) {
-                        Button(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onTogglePipeline()
-                            },
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(1.1f).height(40.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (pipelineRunning) Color(0xFFDC2626) else Color(0xFF2563EB)
-                            )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .height(40.dp)
+                                .background(
+                                    if (pipelineRunning) Color(0xFFDC2626) else Color(0xFF2563EB),
+                                    RoundedCornerShape(20.dp)
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (pipelineRunning) {
+                                            lastSavedText = "Удерживайте СТОП для остановки эфира"
+                                        } else {
+                                            onTogglePipeline()
+                                        }
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onTogglePipeline()
+                                    }
+                                )
                         ) {
-                            Text(if (pipelineRunning) "СТОП" else "LIVE", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(
+                                text = if (pipelineRunning) "СТОП*" else "LIVE",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
                         }
                         Button(
                             onClick = onToggleAeAf,
@@ -1436,6 +1585,7 @@ private fun RecordingsDialog(
         )
     }
     var localInfo by remember { mutableStateOf<String?>(null) }
+    var playingFile by remember { mutableStateOf<File?>(null) }
     val dateFmt = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
 
     fun refreshList() {
@@ -1460,6 +1610,23 @@ private fun RecordingsDialog(
                 localInfo?.let {
                     Text(it, fontSize = 12.sp, color = Color(0xFF16A34A))
                 }
+                playingFile?.let { pf ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AndroidView(
+                            factory = { ctx ->
+                                android.widget.VideoView(ctx).apply {
+                                    setVideoPath(pf.absolutePath)
+                                    setMediaController(android.widget.MediaController(ctx).also { it.setAnchorView(this) })
+                                    start()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(160.dp)
+                        )
+                        TextButton(onClick = { playingFile = null }) {
+                            Text("✕ Закрыть плеер", fontSize = 11.sp)
+                        }
+                    }
+                }
                 if (files.isEmpty()) {
                     Text("Пока нет записанных файлов .mp4", fontSize = 13.sp)
                 } else {
@@ -1483,6 +1650,13 @@ private fun RecordingsDialog(
                                     color = Color.Gray
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = { playingFile = file },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Text("▶ Смотреть", fontSize = 11.sp)
+                                    }
                                     Button(
                                         onClick = {
                                             val resultMsg = saveMp4ToGallery(context, file)
