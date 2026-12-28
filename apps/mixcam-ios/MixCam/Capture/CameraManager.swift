@@ -81,6 +81,9 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var tallyState: TallyState = .off
     @Published var isOledLockMode = false
     @Published var isAeAfLocked = false
+    @Published var zoomFactor: CGFloat = 1.0
+    @Published var isFrontCamera = false
+    @Published var audioLevelPct: Double = 0.0
     @Published var batteryPercent: Double = 100.0
     @Published var thermalLabel: String = "Норма"
     @Published var thermalWireState: String = "nominal"
@@ -258,6 +261,66 @@ final class CameraManager: NSObject, ObservableObject {
                 }
             } catch {
                 print("[MixCam] Ошибка блокировки AE/AF/AWB: \(error)")
+            }
+        }
+    }
+
+    func setZoom(_ factor: CGFloat) {
+        guard let device = videoDevice else { return }
+        let maxZ = min(5.0, device.activeFormat.videoMaxZoomFactor)
+        let clamped = max(1.0, min(maxZ, factor))
+        zoomFactor = clamped
+        sessionQueue.async {
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                device.videoZoomFactor = clamped
+            } catch {
+                print("[MixCam] Ошибка zoom: \(error)")
+            }
+        }
+    }
+
+    func focusAt(normalizedPoint: CGPoint) {
+        guard let device = videoDevice else { return }
+        sessionQueue.async {
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                if device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = normalizedPoint
+                    device.focusMode = .autoFocus
+                }
+                if device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = normalizedPoint
+                    device.exposureMode = .autoExpose
+                }
+            } catch {
+                print("[MixCam] Ошибка tap-to-focus: \(error)")
+            }
+        }
+    }
+
+    func switchCameraPosition() {
+        let wantFront = !isFrontCamera
+        isFrontCamera = wantFront
+        let position: AVCaptureDevice.Position = wantFront ? .front : .back
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            guard let newDevice = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position),
+                  let newInput = try? AVCaptureDeviceInput(device: newDevice) else { return }
+            self.session.beginConfiguration()
+            if let oldVideoInput = self.session.inputs.compactMap({ $0 as? AVCaptureDeviceInput }).first(where: { $0.device.hasMediaType(.video) }) {
+                self.session.removeInput(oldVideoInput)
+            }
+            if self.session.canAddInput(newInput) {
+                self.session.addInput(newInput)
+                self.videoDevice = newDevice
+                self.applyCFRLock(device: newDevice, fps: self.targetFPS)
+            }
+            self.session.commitConfiguration()
+            Task { @MainActor in
+                self.zoomFactor = 1.0
             }
         }
     }
@@ -513,6 +576,25 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapture
                 recorder.appendVideoSample(sampleBuffer)
             }
         } else if mediaType == kCMMediaType_Audio {
+            if let block = CMSampleBufferGetDataBuffer(sampleBuffer) {
+                var totalLen = 0
+                var dataPtr: UnsafeMutablePointer<Int8>?
+                if CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &totalLen, dataPointerOut: &dataPtr) == noErr,
+                   let ptr = dataPtr, totalLen >= 2 {
+                    let count = min(512, totalLen / 2)
+                    let samples = ptr.withMemoryRebound(to: Int16.self, capacity: count) { $0 }
+                    var sumSq: Double = 0
+                    for i in 0..<count {
+                        let s = Double(samples[i]) / 32768.0
+                        sumSq += s * s
+                    }
+                    let rms = sqrt(sumSq / Double(max(1, count)))
+                    let pct = min(100.0, max(0.0, rms * 280.0))
+                    Task { @MainActor [weak self] in
+                        self?.audioLevelPct = pct
+                    }
+                }
+            }
             if pipelineState.isRecording {
                 recorder.appendAudioSample(sampleBuffer)
             }

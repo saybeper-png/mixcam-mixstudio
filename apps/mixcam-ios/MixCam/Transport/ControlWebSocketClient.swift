@@ -5,11 +5,11 @@ import UIKit
 final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSocketDelegate, @unchecked Sendable {
     @Published var isConnected = false
     @Published var lastStatus: String = "Отключено"
-    @Published var serverHost: String = "192.168.50.10"
-    @Published var port: Int = 8443
+    @Published var serverHost: String = "192.168.0.205"
+    @Published var port: Int = 8080
     @Published var token: String = ""
     @Published var slot: Int = 2
-    @Published var useTls: Bool = true
+    @Published var useTls: Bool = false
     @Published var measuredRttMs: Double = 0.0
 
     var onTallyChanged: (@Sendable (TallyState, Bool) -> Void)?
@@ -196,6 +196,10 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
                 self.intercomPlayer?.play()
             }
         }.resume()
+    }
+
+    func sendQuickCommand(type: String, payload: [String: Any]) {
+        sendEnvelope(type: type, payload: payload)
     }
 
     private func sendEnvelope(type: String, payload: [String: Any]) {

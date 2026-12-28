@@ -105,6 +105,11 @@ struct ContentView: View {
     @State private var showStudioSheet = false
     @State private var showQrScanner = false
     @State private var showGridGuides = false
+    @State private var showMiniConsole = false
+    @State private var focusPoint: CGPoint?
+    @State private var pinchStartZoom: CGFloat = 1.0
+    @State private var miniHomeScore: Int = 0
+    @State private var miniHomeFouls: Int = 0
     @StateObject private var horizon = HorizonMonitor()
     @State private var burnInOffset = CGSize.zero
     @AppStorage("mixcam_srt_port") private var srtPort: Int = 8890
@@ -161,8 +166,38 @@ struct ContentView: View {
                     )
                 }
             } else {
-                CameraPreviewLayer(session: camera.session)
-                    .ignoresSafeArea()
+                GeometryReader { previewGeo in
+                    CameraPreviewLayer(session: camera.session)
+                        .ignoresSafeArea()
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { scale in
+                                    camera.setZoom(pinchStartZoom * scale)
+                                }
+                                .onEnded { _ in
+                                    pinchStartZoom = camera.zoomFactor
+                                }
+                        )
+                        .onTapGesture(coordinateSpace: .local) { loc in
+                            let nx = max(0, min(1, loc.x / max(1, previewGeo.size.width)))
+                            let ny = max(0, min(1, loc.y / max(1, previewGeo.size.height)))
+                            camera.focusAt(normalizedPoint: CGPoint(x: ny, y: 1.0 - nx))
+                            focusPoint = loc
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(900))
+                                if focusPoint == loc { focusPoint = nil }
+                            }
+                        }
+
+                    if let fp = focusPoint {
+                        Rectangle()
+                            .stroke(Color.yellow, lineWidth: 2)
+                            .frame(width: 64, height: 64)
+                            .position(fp)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .ignoresSafeArea()
 
                 if showGridGuides {
                     GeometryReader { geo in
@@ -224,6 +259,13 @@ struct ContentView: View {
                         Text("CFR \(camera.targetFPS)fps")
                         Text("\(Int(camera.estimatedTempC))°C")
                         Text("\(Int(camera.batteryPercent))%")
+                        // Live Microphone VU-bar
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.white.opacity(0.2)).frame(width: 34, height: 6)
+                            Capsule()
+                                .fill(camera.audioLevelPct > 85 ? Color.red : camera.audioLevelPct > 60 ? Color.yellow : Color.green)
+                                .frame(width: max(2, 34 * CGFloat(camera.audioLevelPct / 100.0)), height: 6)
+                        }
                         if camera.isStreaming {
                             Text("SRT \(camera.srtBytesSent / 1024)KB")
                                 .foregroundStyle(.cyan)
@@ -263,6 +305,73 @@ struct ContentView: View {
                     }
 
                     Spacer()
+
+                    if showMiniConsole {
+                        VStack(spacing: 6) {
+                            HStack(spacing: 6) {
+                                ForEach(1...4, id: \.self) { camSlot in
+                                    AdaptiveToolbarButton(title: "КАМ \(camSlot)", tint: camSlot == ws.slot ? .red.opacity(0.85) : .black.opacity(0.8)) {
+                                        ws.sendQuickCommand(type: "scene.switch", payload: ["scene_id": "cam\(camSlot)_main", "transition": "CUT", "dur_ms": 0])
+                                    }
+                                }
+                            }
+                            HStack(spacing: 6) {
+                                AdaptiveToolbarButton(title: "+1 ГОЛ (\(miniHomeScore))", tint: .green.opacity(0.85)) {
+                                    miniHomeScore += 1
+                                    ws.sendQuickCommand(type: "score.update", payload: ["home_score": miniHomeScore])
+                                }
+                                AdaptiveToolbarButton(title: "+1 ФОЛ (\(miniHomeFouls))", tint: .orange.opacity(0.85)) {
+                                    miniHomeFouls += 1
+                                    ws.sendQuickCommand(type: "score.update", payload: ["home_fouls": miniHomeFouls])
+                                }
+                                AdaptiveToolbarButton(title: "ПОВТОР 12с", tint: .purple.opacity(0.85)) {
+                                    ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "HIGHLIGHT"])
+                                }
+                            }
+                        }
+                        .padding(8)
+                        .background(.black.opacity(0.65))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .padding(.horizontal, 10)
+                    }
+
+                    // Lens zoom pills + Camera Flip + Native Mini-Console toggle
+                    HStack(spacing: 8) {
+                        ForEach([1.0, 2.0, 3.0], id: \.self) { z in
+                            let selected = abs(Double(camera.zoomFactor) - z) < 0.25
+                            Button(String(format: "%.0f×", z)) {
+                                camera.setZoom(CGFloat(z))
+                                pinchStartZoom = CGFloat(z)
+                            }
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(selected ? Color.yellow : Color.black.opacity(0.65))
+                            .foregroundStyle(selected ? .black : .white)
+                            .clipShape(Capsule())
+                        }
+                        Button {
+                            camera.switchCameraPosition()
+                        } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath.camera")
+                                .font(.caption.bold())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.black.opacity(0.65))
+                                .foregroundStyle(.white)
+                                .clipShape(Capsule())
+                        }
+                        Button(showMiniConsole ? "✕ Мини" : "⚡ Мини") {
+                            showMiniConsole.toggle()
+                        }
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(showMiniConsole ? Color.green : Color.black.opacity(0.65))
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                    }
+                    .padding(.bottom, 4)
 
                     GeometryReader { barGeo in
                         let isLandscape = barGeo.size.width > 560
