@@ -165,7 +165,7 @@ jobs:
 
       - name: Run Android unit tests & build Debug APK (apps/mixcam-android)
         working-directory: apps/mixcam-android
-        run: gradle testDebugUnitTest assembleDebug --no-daemon
+        run: gradle testDebugUnitTest assembleDebug --no-daemon -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8"
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
