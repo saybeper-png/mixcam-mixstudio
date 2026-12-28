@@ -173,6 +173,16 @@ export function OperatorView(props: OperatorViewProps) {
   const [rttHistory, setRttHistory] = useState<number[]>([]);
   const [pttActive, setPttActive] = useState(false);
   const pttStreamRef = useRef<MediaStream | null>(null);
+  const pttRecorderRef = useRef<MediaRecorder | null>(null);
+  const pttChunksRef = useRef<Blob[]>([]);
+  const [showScopes, setShowScopes] = useState(false);
+  const [lumaBins, setLumaBins] = useState<number[]>(() => new Array(16).fill(0));
+  const [overexposedPct, setOverexposedPct] = useState(0);
+  const pvwStageRef = useRef<HTMLDivElement | null>(null);
+  const [stingerVideoUrl, setStingerVideoUrl] = useState<string | null>(null);
+  const [playerNum, setPlayerNum] = useState("10");
+  const [playerName, setPlayerName] = useState("Иванов А.");
+  const [playerRole, setPlayerRole] = useState("Нападающий");
   const [mediaAssets, setMediaAssets] = useState<Partial<Record<5 | 6, MediaSlotAsset>>>({});
   const fileInput5Ref = useRef<HTMLInputElement | null>(null);
   const fileInput6Ref = useRef<HTMLInputElement | null>(null);
@@ -233,6 +243,39 @@ export function OperatorView(props: OperatorViewProps) {
     }, 2000);
     return () => window.clearInterval(id);
   }, [props.cams, props.pvwSlot]);
+
+  useEffect(() => {
+    if (!showScopes) return;
+    const offscreen = document.createElement("canvas");
+    offscreen.width = 64;
+    offscreen.height = 36;
+    const ctx = offscreen.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    const id = window.setInterval(() => {
+      const stage = pvwStageRef.current;
+      if (!stage) return;
+      const source = stage.querySelector("video, canvas") as HTMLVideoElement | HTMLCanvasElement | null;
+      if (!source) return;
+      try {
+        ctx.drawImage(source, 0, 0, 64, 36);
+        const data = ctx.getImageData(0, 0, 64, 36).data;
+        const bins = new Array(16).fill(0);
+        let zebraCount = 0;
+        const total = 64 * 36;
+        for (let i = 0; i < data.length; i += 4) {
+          const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          bins[Math.min(15, Math.floor(luma / 16))] += 1;
+          if (luma >= 235) zebraCount += 1;
+        }
+        const maxBin = Math.max(1, ...bins);
+        setLumaBins(bins.map((b) => Math.round((b / maxBin) * 100)));
+        setOverexposedPct(Math.round((zebraCount / total) * 100));
+      } catch {
+        // Ignore cross-origin tainted frame
+      }
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [showScopes]);
 
   useEffect(() => {
     return () => {
@@ -767,12 +810,58 @@ export function OperatorView(props: OperatorViewProps) {
           <div className="op-mon pvw">
             <div className="op-mon-head pvw">
               <span>PVW · {pvwMedia ? `СЛОТ ${pvwMedia.slot}` : pvwCam.label}</span>
-              <span style={{ fontFamily: "monospace", fontWeight: 600 }}>
+              <span style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: "monospace", fontWeight: 600 }}>
+                <button
+                  className="btn-sm"
+                  style={{
+                    padding: "0 5px",
+                    minHeight: 16,
+                    fontSize: 9,
+                    background: showScopes ? "#0284c7" : "#0f172a",
+                    borderColor: showScopes ? "#38bdf8" : "#334155",
+                    color: showScopes ? "#fff" : "#94a3b8",
+                  }}
+                  onClick={() => setShowScopes((v) => !v)}
+                  title="Живая Luma Histogram и Zebra (пересвет ≥ 92%)"
+                >
+                  📊 Scope
+                </button>
                 {pvwMedia ? pvwMedia.name.slice(0, 18) : `${pvwCam.fps}fps · ${pvwCam.temp}°C · ${pvwCam.bat}%`}
               </span>
             </div>
-            <div className="op-mon-stage">
+            <div className="op-mon-stage" ref={pvwStageRef}>
               {renderSlotFeed(props.pvwSlot, pvwCam, pvwMedia, true)}
+              {showScopes && (
+                <div
+                  style={{
+                    position: "absolute",
+                    right: 6,
+                    bottom: 6,
+                    padding: "4px 6px",
+                    background: "rgba(2, 6, 23, 0.85)",
+                    border: `1px solid ${overexposedPct > 10 ? "#ef4444" : "#334155"}`,
+                    borderRadius: 5,
+                    zIndex: 5,
+                    pointerEvents: "none",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "flex-end", gap: 1, height: 28, width: 64 }}>
+                    {lumaBins.map((h, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          flex: 1,
+                          height: `${Math.max(2, h)}%`,
+                          background: i >= 14 ? "#ef4444" : i >= 11 ? "#facc15" : "#38bdf8",
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <div style={{ fontSize: 8.5, fontFamily: "monospace", color: overexposedPct > 10 ? "#fca5a5" : "#94a3b8", marginTop: 2 }}>
+                    ZEBRA: {overexposedPct}%
+                  </div>
+                </div>
+              )}
               {props.toast == null && (
                 <div className="op-pvw-next">
                   СЛЕДУЮЩАЯ: {pvwMedia ? pvwMedia.name : pvwCam.desc}
@@ -977,7 +1066,26 @@ export function OperatorView(props: OperatorViewProps) {
                 }}
               />
 
-              {stingerFlash && <div className="op-stinger-flash">MIXCAM LIVE</div>}
+              {stingerFlash &&
+                (stingerVideoUrl ? (
+                  <video
+                    src={stingerVideoUrl}
+                    autoPlay
+                    muted
+                    playsInline
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      zIndex: 8,
+                      pointerEvents: "none",
+                    }}
+                  />
+                ) : (
+                  <div className="op-stinger-flash">MIXCAM LIVE</div>
+                ))}
               {props.failoverBanner && (
                 <div className="failover-badge" style={{ zIndex: 7 }}>{props.failoverBanner}</div>
               )}
@@ -1058,7 +1166,7 @@ export function OperatorView(props: OperatorViewProps) {
                   />
                 </svg>
                 <span style={{ fontSize: 9.5, fontFamily: "monospace", color: pvwCam.rtt >= 80 ? "#fca5a5" : "#94a3b8" }}>
-                  {pvwCam.rtt}ms
+                  {pvwCam.rtt}ms · ABR {pvwCam.rtt >= 120 ? "2.5M" : pvwCam.rtt >= 60 ? "4M" : pvwCam.fps >= 55 ? "10M" : "6M"}
                 </span>
               </div>
             )}
@@ -1078,7 +1186,37 @@ export function OperatorView(props: OperatorViewProps) {
                 props.onSendCue(pvwCam.id, "📢 ГОВОРИТ РЕЖИССЁР (PTT)");
                 try {
                   if (navigator.mediaDevices?.getUserMedia) {
-                    pttStreamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    pttStreamRef.current = stream;
+                    pttChunksRef.current = [];
+                    if (typeof MediaRecorder !== "undefined") {
+                      const rec = new MediaRecorder(stream);
+                      rec.ondataavailable = (ev) => {
+                        if (ev.data.size > 0) pttChunksRef.current.push(ev.data);
+                      };
+                      rec.onstop = () => {
+                        const blob = new Blob(pttChunksRef.current, { type: rec.mimeType || "audio/webm" });
+                        if (blob.size > 0 && props.token) {
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            if (typeof reader.result === "string") {
+                              const b64 = reader.result.split(",")[1] || "";
+                              fetch(`${props.apiBase}/api/intercom/send`, {
+                                method: "POST",
+                                headers: {
+                                  "Content-Type": "application/json",
+                                  Authorization: `Bearer ${props.token}`,
+                                },
+                                body: JSON.stringify({ slot: pvwCam.id, mime: blob.type || "audio/webm", audio_b64: b64 }),
+                              }).catch(() => {});
+                            }
+                          };
+                          reader.readAsDataURL(blob);
+                        }
+                      };
+                      rec.start();
+                      pttRecorderRef.current = rec;
+                    }
                   }
                 } catch {
                   // Mic permission denied — visual cue still sent
@@ -1086,16 +1224,24 @@ export function OperatorView(props: OperatorViewProps) {
               }}
               onPointerUp={() => {
                 setPttActive(false);
+                if (pttRecorderRef.current && pttRecorderRef.current.state !== "inactive") {
+                  pttRecorderRef.current.stop();
+                }
+                pttRecorderRef.current = null;
                 pttStreamRef.current?.getTracks().forEach((t) => t.stop());
                 pttStreamRef.current = null;
               }}
               onPointerLeave={() => {
                 if (!pttActive) return;
                 setPttActive(false);
+                if (pttRecorderRef.current && pttRecorderRef.current.state !== "inactive") {
+                  pttRecorderRef.current.stop();
+                }
+                pttRecorderRef.current = null;
                 pttStreamRef.current?.getTracks().forEach((t) => t.stop());
                 pttStreamRef.current = null;
               }}
-              title="Удерживайте для голосовой связи / сигнала Talkback (PTT) оператору PVW-камеры"
+              title="Удерживайте для голосовой связи (PTT → /api/intercom/send + OLED cue)"
             >
               {pttActive ? "📢 В ЭФИР (PTT)" : "📢 PTT"}
             </button>
@@ -1436,6 +1582,55 @@ export function OperatorView(props: OperatorViewProps) {
                 title="Сбросить позиции логотипа, титра и PiP"
               >
                 ↺ Поз.
+              </button>
+              <label
+                className="btn-sm"
+                style={{ fontSize: 9.5, padding: "2px 6px", cursor: "pointer", borderColor: "#f59e0b", color: "#fde68a" }}
+                title="Загрузить свой Stinger-переход (WebM/MP4 с прозрачностью)"
+              >
+                🎬 Stinger
+                <input
+                  type="file"
+                  accept="video/webm,video/mp4"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    if (stingerVideoUrl) URL.revokeObjectURL(stingerVideoUrl);
+                    setStingerVideoUrl(URL.createObjectURL(file));
+                    props.onShowToast("STINGER ЗАГРУЖЕН", file.name);
+                  }}
+                />
+              </label>
+            </div>
+            <div style={{ display: "flex", gap: 4, width: "100%", alignItems: "center", marginTop: 4, flexWrap: "wrap" }}>
+              <strong style={{ fontSize: 10, color: "#fde68a" }}>GT Игрок:</strong>
+              <input
+                value={playerNum}
+                onChange={(e) => setPlayerNum(e.target.value)}
+                style={{ width: 36, fontSize: 10.5, padding: "2px 4px", background: "#020617", color: "#fff", border: "1px solid #334155", borderRadius: 4 }}
+              />
+              <input
+                value={playerName}
+                onChange={(e) => setPlayerName(e.target.value)}
+                style={{ width: 120, fontSize: 10.5, padding: "2px 5px", background: "#020617", color: "#fff", border: "1px solid #334155", borderRadius: 4 }}
+              />
+              <input
+                value={playerRole}
+                onChange={(e) => setPlayerRole(e.target.value)}
+                style={{ width: 100, fontSize: 10.5, padding: "2px 5px", background: "#020617", color: "#fff", border: "1px solid #334155", borderRadius: 4 }}
+              />
+              <button
+                className="btn-sm"
+                style={{ fontSize: 9.5, padding: "2px 8px", background: "#ca8a04", borderColor: "#facc15", color: "#fff" }}
+                onClick={() => {
+                  setLowerTitle(`#${playerNum} ${playerName}`);
+                  setLowerSubtitle(playerRole);
+                  if (!isLayerOn("lower_third")) props.onToggleDskLayer("lower_third");
+                  props.onShowToast("GT КАРТОЧКА", `#${playerNum} ${playerName}`);
+                }}
+              >
+                ▶ Показать
               </button>
             </div>
           </div>

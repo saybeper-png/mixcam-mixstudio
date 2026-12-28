@@ -41,6 +41,9 @@ export function AudioMixerPanel({
   const [eqLow, setEqLow] = useState(0);
   const [eqMid, setEqMid] = useState(0);
   const [eqHigh, setEqHigh] = useState(0);
+  const [eqTargetId, setEqTargetId] = useState<string>("master");
+  const [channelEq, setChannelEq] = useState<Record<string, { low: number; mid: number; high: number }>>({});
+  const [channelBuses, setChannelBuses] = useState<Record<string, { M: boolean; A: boolean; B: boolean }>>({});
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
   const [selectedSinkId, setSelectedSinkId] = useState<string>("");
   const metersRef = useRef<Record<string, StreamAudioMeter>>({});
@@ -73,10 +76,11 @@ export function AudioMixerPanel({
         metersRef.current[ch.id] = new StreamAudioMeter();
       }
       metersRef.current[ch.id].setLimiter(limiterOn);
-      metersRef.current[ch.id].setEq(eqLow, eqMid, eqHigh);
+      const chEq = channelEq[ch.id] ?? { low: eqLow, mid: eqMid, high: eqHigh };
+      metersRef.current[ch.id].setEq(chEq.low, chEq.mid, chEq.high);
       metersRef.current[ch.id].attach(whepStreams?.[slot] ?? null);
     }
-  }, [channels, whepStreams, limiterOn, eqLow, eqMid, eqHigh]);
+  }, [channels, whepStreams, limiterOn, eqLow, eqMid, eqHigh, channelEq]);
 
   useEffect(() => {
     return () => {
@@ -160,25 +164,67 @@ export function AudioMixerPanel({
           </button>
         </div>
       </div>
-      <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", padding: "6px 10px", marginBottom: 8, background: "#0b1120", border: "1px solid var(--border)", borderRadius: 6, fontSize: 10 }}>
-        <strong style={{ color: "#93c5fd" }}>3-полосный EQ (Мастер/DSP):</strong>
-        <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
-          <span>Bass {eqLow > 0 ? `+${eqLow}` : eqLow}dB</span>
-          <input type="range" min={-12} max={12} value={eqLow} onChange={(e) => setEqLow(Number(e.target.value))} style={{ width: 70 }} />
-        </label>
-        <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
-          <span>Mid {eqMid > 0 ? `+${eqMid}` : eqMid}dB</span>
-          <input type="range" min={-12} max={12} value={eqMid} onChange={(e) => setEqMid(Number(e.target.value))} style={{ width: 70 }} />
-        </label>
-        <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
-          <span>High {eqHigh > 0 ? `+${eqHigh}` : eqHigh}dB</span>
-          <input type="range" min={-12} max={12} value={eqHigh} onChange={(e) => setEqHigh(Number(e.target.value))} style={{ width: 70 }} />
-        </label>
-        {(eqLow !== 0 || eqMid !== 0 || eqHigh !== 0) && (
-          <button className="btn-sm" style={{ fontSize: 9.5, padding: "1px 6px" }} onClick={() => { setEqLow(0); setEqMid(0); setEqHigh(0); }}>
-            ↺ 0 dB
-          </button>
-        )}
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "6px 10px", marginBottom: 8, background: "#0b1120", border: "1px solid var(--border)", borderRadius: 6, fontSize: 10 }}>
+        <strong style={{ color: "#93c5fd" }}>Поканальный EQ:</strong>
+        <select
+          className="field-select"
+          style={{ fontSize: 10, padding: "2px 6px" }}
+          value={eqTargetId}
+          onChange={(e) => setEqTargetId(e.target.value)}
+        >
+          <option value="master">Все каналы (Master)</option>
+          {channels.filter((c) => c.role !== "master").map((c) => (
+            <option key={c.id} value={c.id}>{c.name}</option>
+          ))}
+        </select>
+        {(() => {
+          const cur = eqTargetId === "master"
+            ? { low: eqLow, mid: eqMid, high: eqHigh }
+            : (channelEq[eqTargetId] ?? { low: eqLow, mid: eqMid, high: eqHigh });
+          const updateEq = (band: "low" | "mid" | "high", val: number) => {
+            if (eqTargetId === "master") {
+              if (band === "low") setEqLow(val);
+              if (band === "mid") setEqMid(val);
+              if (band === "high") setEqHigh(val);
+            } else {
+              setChannelEq((prev) => ({
+                ...prev,
+                [eqTargetId]: { ...cur, [band]: val },
+              }));
+            }
+          };
+          return (
+            <>
+              <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <span>Bass {cur.low > 0 ? `+${cur.low}` : cur.low}dB</span>
+                <input type="range" min={-12} max={12} value={cur.low} onChange={(e) => updateEq("low", Number(e.target.value))} style={{ width: 64 }} />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <span>Mid {cur.mid > 0 ? `+${cur.mid}` : cur.mid}dB</span>
+                <input type="range" min={-12} max={12} value={cur.mid} onChange={(e) => updateEq("mid", Number(e.target.value))} style={{ width: 64 }} />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <span>High {cur.high > 0 ? `+${cur.high}` : cur.high}dB</span>
+                <input type="range" min={-12} max={12} value={cur.high} onChange={(e) => updateEq("high", Number(e.target.value))} style={{ width: 64 }} />
+              </label>
+              {(cur.low !== 0 || cur.mid !== 0 || cur.high !== 0) && (
+                <button
+                  className="btn-sm"
+                  style={{ fontSize: 9.5, padding: "1px 6px" }}
+                  onClick={() => {
+                    if (eqTargetId === "master") {
+                      setEqLow(0); setEqMid(0); setEqHigh(0);
+                    } else {
+                      setChannelEq((prev) => ({ ...prev, [eqTargetId]: { low: 0, mid: 0, high: 0 } }));
+                    }
+                  }}
+                >
+                  ↺ 0 dB
+                </button>
+              )}
+            </>
+          );
+        })()}
       </div>
       <div className="mixer-grid">
         {channels.map((ch) => (
@@ -214,6 +260,37 @@ export function AudioMixerPanel({
             >
               {ch.mute ? "MUTE" : "ON"}
             </button>
+            {ch.role !== "master" && (
+              <div style={{ display: "flex", gap: 2, marginTop: 4, justifyContent: "center" }}>
+                {(["M", "A", "B"] as const).map((bus) => {
+                  const buses = channelBuses[ch.id] ?? { M: true, A: false, B: false };
+                  const active = buses[bus];
+                  return (
+                    <button
+                      key={bus}
+                      className="btn-sm"
+                      style={{
+                        flex: 1,
+                        padding: "1px 0",
+                        fontSize: 9,
+                        background: active ? (bus === "M" ? "#dc2626" : bus === "A" ? "#0284c7" : "#15803d") : "#0f172a",
+                        borderColor: active ? "#fff" : "#334155",
+                        color: active ? "#fff" : "#94a3b8",
+                      }}
+                      onClick={() =>
+                        setChannelBuses((prev) => ({
+                          ...prev,
+                          [ch.id]: { ...buses, [bus]: !active },
+                        }))
+                      }
+                      title={bus === "M" ? "Bus M (Master)" : bus === "A" ? "Bus A (Aux / Запись)" : "Bus B (Наушники / IFB)"}
+                    >
+                      {bus}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ))}
       </div>

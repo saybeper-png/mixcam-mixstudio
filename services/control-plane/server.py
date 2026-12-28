@@ -496,6 +496,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             del chat_messages[:-50]
         return JSONResponse({"status": "ok", "message": item})
 
+    intercom_clips: list[dict[str, Any]] = []
+
+    @app.post("/api/intercom/send")
+    async def send_intercom_clip(request: Request) -> JSONResponse:
+        require_principal(request, "state_read")
+        body = await request.json()
+        target_slot = int(body.get("slot", 0))
+        audio_b64 = str(body.get("audio_b64", "")).strip()
+        mime = str(body.get("mime", "audio/webm")).strip()[:32]
+        if not audio_b64 or len(audio_b64) > 2_000_000:
+            raise HTTPException(status_code=400, detail="INVALID_AUDIO")
+        clip = {
+            "id": uuid.uuid4().hex[:10],
+            "slot": target_slot,
+            "mime": mime,
+            "audio_b64": audio_b64,
+            "ts_ms": now_ms(),
+        }
+        intercom_clips.append(clip)
+        if len(intercom_clips) > 10:
+            del intercom_clips[:-10]
+        return JSONResponse({"status": "ok", "id": clip["id"], "slot": target_slot})
+
+    @app.get("/api/intercom/latest")
+    async def get_latest_intercom(
+        request: Request,
+        slot: int | None = Query(default=None, ge=1, le=9),
+    ) -> JSONResponse:
+        require_principal(request, "state_read")
+        matches = [c for c in intercom_clips if slot is None or c["slot"] in (0, slot)]
+        return JSONResponse({"clip": matches[-1] if matches else None})
+
     @app.get("/api/audit")
     async def get_audit(
         request: Request,
