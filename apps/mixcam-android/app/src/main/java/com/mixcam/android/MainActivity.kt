@@ -7,9 +7,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.hardware.Sensor
+import android.graphics.BitmapFactory
 import android.hardware.SensorEvent
+import android.graphics.BitmapFactory
 import android.hardware.SensorEventListener
+import android.graphics.BitmapFactory
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +27,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +40,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,12 +64,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -76,8 +86,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.mixcam.android.core.VideoCodecProfile
 import com.mixcam.android.transport.ControlWsClient
+import com.mixcam.android.transport.LocalHubServer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -86,7 +101,14 @@ class MainActivity : ComponentActivity() {
     private var captureService: CameraCaptureService? = null
     private var serviceBound = false
     private lateinit var wsClient: ControlWsClient
+    private val localHub = LocalHubServer(8080)
     private var previewSurface: Surface? = null
+    private var hostRunning by mutableStateOf(false)
+    private var hostIp by mutableStateOf("0.0.0.0")
+    private var pgmSlot by mutableStateOf(1)
+    private var pvwSlot by mutableStateOf(2)
+    private val previewBitmaps = mutableStateMapOf<Int, ImageBitmap>()
+    private val previewTimestamps = mutableStateMapOf<Int, Long>()
 
     private var tallyState by mutableStateOf("OFF")
     private var isOledLock by mutableStateOf(false)
@@ -268,6 +290,29 @@ class MainActivity : ComponentActivity() {
             wsClient.connect()
         }
 
+        localHub.onRemoteCommand = { type, payload ->
+            runOnUiThread {
+                pgmSlot = localHub.pgmSlot
+                pvwSlot = localHub.pvwSlot
+                if (type == "score.update") {
+                    homeScore = localHub.homeScore
+                    awayScore = localHub.awayScore
+                    homeFouls = localHub.homeFouls
+                    clockRunning = localHub.clockRunning
+                    period = localHub.period
+                }
+            }
+        }
+        localHub.onPreviewUpdated = { s, jpeg ->
+            val bmp = runCatching { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.asImageBitmap() }.getOrNull()
+            if (bmp != null) {
+                runOnUiThread {
+                    previewBitmaps[s] = bmp
+                    previewTimestamps[s] = System.currentTimeMillis()
+                }
+            }
+        }
+
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         setContent {
             MaterialTheme {
@@ -292,11 +337,38 @@ class MainActivity : ComponentActivity() {
                     clockRunning = clockRunning,
                     period = period,
                     appMode = appMode,
+                    hostRunning = hostRunning,
+                    hostIp = hostIp,
+                    pgmSlot = pgmSlot,
+                    pvwSlot = pvwSlot,
+                    previewBitmaps = previewBitmaps,
+                    previewTimestamps = previewTimestamps,
+                    onToggleHost = {
+                        if (hostRunning) {
+                            localHub.stop()
+                            hostRunning = false
+                            statusText = "Хост выкл."
+                        } else {
+                            localHub.start()
+                            hostRunning = true
+                            hostIp = localHub.localIp
+                            statusText = "ХОСТ: $hostIp:8080"
+                        }
+                    },
+                    onUpdatePreview = { s, bmp ->
+                        previewBitmaps[s] = bmp
+                        previewTimestamps[s] = System.currentTimeMillis()
+                    },
                     onAppModeChange = { nextMode ->
                         appMode = nextMode
                         savePrefs()
                     },
                     onQuickCommand = { type, payload ->
+                        localHub.applyLocalCommand(type, payload)
+                        if (type == "scene.switch") {
+                            pgmSlot = localHub.pgmSlot
+                            pvwSlot = localHub.pvwSlot
+                        }
                         if (type == "score.update") {
                             if (payload.has("home_score")) homeScore = payload.optInt("home_score")
                             if (payload.has("away_score")) awayScore = payload.optInt("away_score")
@@ -406,6 +478,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        localHub.stop()
         wsClient.disconnect()
         if (serviceBound) {
             unbindService(connection)
@@ -431,6 +504,14 @@ private fun MixCamScreen(
     clockRunning: Boolean,
     period: Int,
     appMode: String,
+    hostRunning: Boolean,
+    hostIp: String,
+    pgmSlot: Int,
+    pvwSlot: Int,
+    previewBitmaps: Map<Int, ImageBitmap>,
+    previewTimestamps: Map<Int, Long>,
+    onToggleHost: () -> Unit,
+    onUpdatePreview: (Int, ImageBitmap) -> Unit,
     onAppModeChange: (String) -> Unit,
     onQuickCommand: (String, org.json.JSONObject) -> Unit,
     wsConnected: Boolean,
@@ -484,6 +565,38 @@ private fun MixCamScreen(
                 delay(1000L)
                 recElapsedSec += 1
             }
+        }
+    }
+
+    LaunchedEffect(showMiniConsole, appMode, host, port, useTls, hostRunning) {
+        if (hostRunning || (!showMiniConsole && appMode != "console")) return@LaunchedEffect
+        val scheme = if (useTls) "https" else "http"
+        val base = "$scheme://${host.trim()}:${port.trim()}"
+        while (true) {
+            withContext(Dispatchers.IO) {
+                for (camSlot in 1..4) {
+                    runCatching {
+                        val conn = (URL("$base/api/preview/frame/$camSlot").openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 1200
+                            readTimeout = 1500
+                            requestMethod = "GET"
+                            useCaches = false
+                        }
+                        try {
+                            if (conn.responseCode == 200) {
+                                val bytes = conn.inputStream.readBytes()
+                                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                if (bmp != null) {
+                                    withContext(Dispatchers.Main) { onUpdatePreview(camSlot, bmp) }
+                                }
+                            }
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }
+                }
+            }
+            delay(1600L)
         }
     }
 
@@ -851,25 +964,38 @@ private fun MixCamScreen(
                                 .background(Color(0xD90F172A), RoundedCornerShape(14.dp))
                                 .padding(8.dp)
                         ) {
-                            // Honest WS Status Pill + Recordings + 3-mode switch
+                            // Honest WS Status Pill + Host toggle + 3-mode switch
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = if (wsConnected) "Онлайн · $host" else "Автономно — подключите WS",
-                                    color = if (wsConnected) Color(0xFF4ADE80) else Color(0xFFFBBF24),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    text = if (hostRunning) "ХОСТ · $hostIp:8080" else if (wsConnected) "Онлайн · $host" else "Автономно",
+                                    color = if (hostRunning) Color(0xFF22D3EE) else if (wsConnected) Color(0xFF4ADE80) else Color(0xFFFBBF24),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Button(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onToggleHost()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(26.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (hostRunning) Color(0xFF0891B2) else Color(0xFF334155)
+                                        )
+                                    ) {
+                                        Text(if (hostRunning) "Хост✓" else "Хост", fontSize = 10.sp, maxLines = 1)
+                                    }
                                     listOf(
                                         "camera" to "Кам",
-                                        "hybrid" to "Кам+П",
+                                        "hybrid" to "К+П",
                                         "console" to "Пульт"
                                     ).forEach { (modeKey, label) ->
                                         val active = appMode == modeKey
@@ -878,8 +1004,8 @@ private fun MixCamScreen(
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 onAppModeChange(modeKey)
                                             },
-                                            contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(28.dp),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(26.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = if (active) Color(0xFF2563EB) else Color(0xFF334155)
                                             )
@@ -890,26 +1016,87 @@ private fun MixCamScreen(
                                 }
                             }
 
-                            // Row 1: CAM 1..4 + CUT/MIX
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                            // Row 1: Live Preview Thumbnail Cards K1..K4 + CUT/MIX
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 (1..4).forEach { camSlot ->
-                                    Button(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            val dur = if (miniTransition == "MIX") 500 else 0
-                                            onQuickCommand(
-                                                "scene.switch",
-                                                org.json.JSONObject()
-                                                    .put("scene_id", "cam${camSlot}_main")
-                                                    .put("transition", miniTransition)
-                                                    .put("dur_ms", dur)
-                                            )
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                                        modifier = Modifier.weight(1f).height(38.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                                    val isPgm = camSlot == pgmSlot
+                                    val isPvw = camSlot == pvwSlot && !isPgm
+                                    val bmp = previewBitmaps[camSlot]
+                                    val ts = previewTimestamps[camSlot] ?: 0L
+                                    val isOnline = (System.currentTimeMillis() - ts) < 6000L
+                                    val frameBorder = when {
+                                        isPgm -> Color.Red
+                                        isPvw -> Color(0xFF22C55E)
+                                        else -> Color.White.copy(alpha = 0.25f)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(16f / 9f)
+                                            .background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(7.dp))
+                                            .border(if (isPgm) 2.dp else 1.dp, frameBorder, RoundedCornerShape(7.dp))
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                val dur = if (miniTransition == "MIX") 500 else 0
+                                                onQuickCommand(
+                                                    "scene.switch",
+                                                    org.json.JSONObject()
+                                                        .put("scene_id", "cam${camSlot}_main")
+                                                        .put("transition", miniTransition)
+                                                        .put("dur_ms", dur)
+                                                )
+                                            }
                                     ) {
-                                        Text("К$camSlot", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        if (bmp != null) {
+                                            Image(
+                                                bitmap = bmp,
+                                                contentDescription = "Превью КАМ $camSlot",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(Color.Black.copy(alpha = 0.55f))
+                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                .align(Alignment.TopStart)
+                                        ) {
+                                            Text(
+                                                text = (if (isOnline) "● " else "○ ") + "К$camSlot",
+                                                color = if (isOnline) Color(0xFF4ADE80) else Color.LightGray,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                            if (isPgm) {
+                                                Text(
+                                                    text = "PGM",
+                                                    color = Color.White,
+                                                    fontSize = 7.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    modifier = Modifier
+                                                        .background(Color.Red, RoundedCornerShape(4.dp))
+                                                        .padding(horizontal = 3.dp)
+                                                )
+                                            } else if (isPvw) {
+                                                Text(
+                                                    text = "PVW",
+                                                    color = Color.Black,
+                                                    fontSize = 7.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    modifier = Modifier
+                                                        .background(Color(0xFF22C55E), RoundedCornerShape(4.dp))
+                                                        .padding(horizontal = 3.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 Button(
@@ -918,10 +1105,10 @@ private fun MixCamScreen(
                                         miniTransition = if (miniTransition == "CUT") "MIX" else "CUT"
                                     },
                                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                                    modifier = Modifier.weight(1f).height(38.dp),
+                                    modifier = Modifier.width(48.dp).height(40.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
                                 ) {
-                                    Text(miniTransition, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text(miniTransition, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                             }
 

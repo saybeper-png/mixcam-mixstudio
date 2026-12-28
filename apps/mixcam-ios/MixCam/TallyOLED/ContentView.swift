@@ -155,6 +155,7 @@ struct ContentView: View {
     @State private var latestVersionText: String?
     @State private var latestDownloadUrl: URL?
     @StateObject private var bonjour = BonjourDiscovery()
+    @StateObject private var localHub = LocalHubServer()
     @State private var focusPoint: CGPoint?
     @State private var pinchStartZoom: CGFloat = 1.0
     @State private var miniTransition: String = "CUT"
@@ -482,25 +483,40 @@ struct ContentView: View {
 
                         if showMiniConsole || appMode == "console" {
                             VStack(spacing: 6) {
-                                // Honest connection & mode header
+                                // Honest connection, Phone-as-Host & Recordings header
                                 HStack(spacing: 6) {
                                     Button {
-                                        if !ws.isConnected { showConnectSheet = true }
+                                        if !ws.isConnected && !localHub.isRunning { showConnectSheet = true }
                                     } label: {
                                         HStack(spacing: 4) {
                                             Circle()
-                                                .fill(ws.isConnected ? Color.green : Color.orange)
+                                                .fill(localHub.isRunning ? Color.cyan : (ws.isConnected ? Color.green : Color.orange))
                                                 .frame(width: 7, height: 7)
-                                            Text(ws.isConnected ? "Онлайн · \(ws.serverHost)" : "Автономно — подключите WS")
+                                            Text(localHub.isRunning ? "ХОСТ · \(localHub.localIp):\(localHub.port)" : (ws.isConnected ? "Онлайн · \(ws.serverHost)" : "Автономно"))
                                                 .font(.system(size: 10, weight: .bold))
                                                 .lineLimit(1)
                                         }
-                                        .foregroundStyle(ws.isConnected ? .green : .orange)
+                                        .foregroundStyle(localHub.isRunning ? .cyan : (ws.isConnected ? .green : .orange))
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 3)
                                         .background(.black.opacity(0.55), in: Capsule())
                                     }
                                     Spacer()
+                                    Button {
+                                        Haptics.tap()
+                                        if localHub.isRunning {
+                                            localHub.stop()
+                                        } else {
+                                            localHub.start(port: 8080)
+                                        }
+                                    } label: {
+                                        Label(localHub.isRunning ? "Хост ВКЛ" : "Хост без ПК", systemImage: localHub.isRunning ? "antenna.radiowaves.left.and.right" : "iphone.radiowaves.left.and.right")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(localHub.isRunning ? .black : .cyan)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 3)
+                                            .background(localHub.isRunning ? Color.cyan : Color.black.opacity(0.55), in: Capsule())
+                                    }
                                     Button {
                                         Haptics.tap()
                                         showRecordingsSheet = true
@@ -511,18 +527,69 @@ struct ContentView: View {
                                     }
                                 }
 
-                                // Row 1: Cameras 1..4 + CUT/MIX
+                                // Row 1: Live Preview Thumbnail Cards K1..K4 + CUT/MIX
                                 HStack(spacing: 6) {
                                     ForEach(1...4, id: \.self) { camSlot in
-                                        ProHudButton(
-                                            icon: "video.fill",
-                                            title: "КАМ \(camSlot)",
-                                            activeColor: camSlot == ws.slot ? .red.opacity(0.85) : nil
-                                        ) {
+                                        let isPgm = camSlot == (localHub.isRunning ? localHub.pgmSlot : ws.slot)
+                                        let isPvw = localHub.isRunning && camSlot == localHub.pvwSlot && !isPgm
+                                        let isOnline = localHub.isSlotOnline(camSlot)
+                                        Button {
                                             Haptics.tap()
                                             let dur = miniTransition == "MIX" ? 500 : 0
-                                            ws.sendQuickCommand(type: "scene.switch", payload: ["scene_id": "cam\(camSlot)_main", "transition": miniTransition, "dur_ms": dur])
+                                            let payload: [String: Any] = ["scene_id": "cam\(camSlot)_main", "transition": miniTransition, "dur_ms": dur]
+                                            localHub.applyLocalCommand(type: "scene.switch", payload: payload)
+                                            ws.sendQuickCommand(type: "scene.switch", payload: payload)
+                                        } label: {
+                                            ZStack {
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .fill(Color.black.opacity(0.75))
+                                                if let img = localHub.previewImages[camSlot] {
+                                                    Image(uiImage: img)
+                                                        .resizable()
+                                                        .scaledToFill()
+                                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                                } else {
+                                                    Image(systemName: "video.slash")
+                                                        .font(.system(size: 12))
+                                                        .foregroundStyle(.white.opacity(0.35))
+                                                }
+                                                VStack {
+                                                    HStack(spacing: 3) {
+                                                        Circle()
+                                                            .fill(isOnline ? Color.green : Color.gray.opacity(0.6))
+                                                            .frame(width: 5, height: 5)
+                                                        Text("К\(camSlot)")
+                                                            .font(.system(size: 9.5, weight: .black))
+                                                            .foregroundStyle(.white)
+                                                        Spacer()
+                                                        if isPgm {
+                                                            Text("PGM")
+                                                                .font(.system(size: 7.5, weight: .black))
+                                                                .foregroundStyle(.white)
+                                                                .padding(.horizontal, 3)
+                                                                .background(Color.red, in: Capsule())
+                                                        } else if isPvw {
+                                                            Text("PVW")
+                                                                .font(.system(size: 7.5, weight: .black))
+                                                                .foregroundStyle(.black)
+                                                                .padding(.horizontal, 3)
+                                                                .background(Color.green, in: Capsule())
+                                                        }
+                                                    }
+                                                    .padding(.horizontal, 4)
+                                                    .padding(.vertical, 2)
+                                                    .background(.black.opacity(0.55))
+                                                    Spacer()
+                                                }
+                                            }
+                                            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .stroke(isPgm ? Color.red : (isPvw ? Color.green : Color.white.opacity(0.22)), lineWidth: isPgm ? 2.5 : 1)
+                                            )
                                         }
+                                        .buttonStyle(.plain)
                                     }
                                     ProHudButton(
                                         icon: "arrow.left.arrow.right",
@@ -532,6 +599,7 @@ struct ContentView: View {
                                         Haptics.tap()
                                         miniTransition = (miniTransition == "CUT") ? "MIX" : "CUT"
                                     }
+                                    .frame(maxWidth: 52)
                                 }
 
                                 // Row 2: Live Score (Home +1/-1, Away +1/-1)
@@ -842,9 +910,23 @@ struct ContentView: View {
         .onAppear {
             camera.requestAndStart(fps: 60)
             camera.refreshMicrophones()
+            let baseUrl = "\(ws.useTls ? "https" : "http")://\(ws.serverHost):\(ws.port)"
+            localHub.startThumbnailPolling(baseURL: baseUrl)
+            let hub = localHub
+            let wsClient = ws
+            camera.setPreviewThumbnailHandler { [weak hub, weak wsClient] jpeg in
+                guard let hub, let wsClient else { return }
+                let scheme = wsClient.useTls ? "https" : "http"
+                let urlStr = "\(scheme)://\(wsClient.serverHost):\(wsClient.port)"
+                hub.uploadPreviewFrame(to: urlStr, slot: wsClient.slot, jpegData: jpeg)
+            }
             if !ws.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !ws.isConnected {
                 ws.connect()
             }
+        }
+        .onDisappear {
+            localHub.stopThumbnailPolling()
+            camera.setPreviewThumbnailHandler(nil)
         }
         .sheet(isPresented: $showRecordingsSheet) {
             RecordingsView()
@@ -889,6 +971,17 @@ struct ContentView: View {
                         } label: {
                             Label("🖥 Открыть ПК-версию (для iPad)", systemImage: "rectangle.on.rectangle")
                         }
+                    }
+                    Section("Автономный режим (Телефон = сервер)") {
+                        Toggle("Режим хоста без ПК (порт 8080)", isOn: Binding(
+                            get: { localHub.isRunning },
+                            set: { on in
+                                if on { localHub.start(port: 8080) } else { localHub.stop() }
+                            }
+                        ))
+                        Text(localHub.isRunning ? "Подключайте другие камеры на: \(localHub.localIp):\(localHub.port) · Камер онлайн: \(localHub.connectedPeers)" : "Включите, чтобы этот iPhone стал главным пультом/хабом без ПК и Docker.")
+                            .font(.caption2)
+                            .foregroundStyle(localHub.isRunning ? .cyan : .secondary)
                     }
                     Section("Control Plane (MixCam Control v0.1)") {
                         TextField("IP ПК / пульта", text: $ws.serverHost)

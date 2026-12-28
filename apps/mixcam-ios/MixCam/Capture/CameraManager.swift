@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Combine
+import CoreImage
 import Foundation
 import UIKit
 
@@ -27,6 +28,35 @@ private final class CapturePipelineState: @unchecked Sendable {
     private var _windowFrames: Int = 0
     private var _fpsAvg: Double = 60.0
     private var _fpsDrop: Double = 0.0
+    private var _lastThumbNs: UInt64 = 0
+    private let _ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private var _onThumb: ((Data) -> Void)?
+
+    func setThumbnailCallback(_ cb: ((Data) -> Void)?) {
+        lock.withLock { _onThumb = cb }
+    }
+
+    func shouldEmitThumbnail(nowNs: UInt64) -> ((Data) -> Void)? {
+        lock.withLock {
+            guard let cb = _onThumb else { return nil }
+            if _lastThumbNs != 0 && (nowNs &- _lastThumbNs) < 1_500_000_000 {
+                return nil
+            }
+            _lastThumbNs = nowNs
+            return cb
+        }
+    }
+
+    func makeThumbnailJpeg(from sampleBuffer: CMSampleBuffer) -> Data? {
+        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return nil }
+        let ci = CIImage(cvPixelBuffer: pb)
+        let extent = ci.extent
+        guard extent.width > 0 && extent.height > 0 else { return nil }
+        let scale = min(1.0, 240.0 / max(extent.width, extent.height))
+        let scaled = ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        guard let cg = _ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cg).jpegData(compressionQuality: 0.45)
+    }
 
     var isStreaming: Bool {
         get { lock.withLock { _isStreaming } }
@@ -93,6 +123,10 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var thermalLabel: String = "Норма"
     @Published var thermalWireState: String = "nominal"
     @Published var estimatedTempC: Double = 34.0
+
+    func setPreviewThumbnailHandler(_ handler: ((Data) -> Void)?) {
+        pipelineState.setThumbnailCallback(handler)
+    }
     @Published var currentMatchId: String?
     @Published var lastRecordingSummary: String?
     @Published var lastRecordingSavedMB: Double?
@@ -639,12 +673,17 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapture
         let mediaType = CMFormatDescriptionGetMediaType(formatDesc)
 
         if mediaType == kCMMediaType_Video {
-            pipelineState.recordVideoFrame(nowNs: DispatchTime.now().uptimeNanoseconds)
+            let nowNs = DispatchTime.now().uptimeNanoseconds
+            pipelineState.recordVideoFrame(nowNs: nowNs)
             if pipelineState.isStreaming {
                 videoEncoder.encode(sampleBuffer: sampleBuffer)
             }
             if pipelineState.isRecording {
                 recorder.appendVideoSample(sampleBuffer)
+            }
+            if let cb = pipelineState.shouldEmitThumbnail(nowNs: nowNs),
+               let jpeg = pipelineState.makeThumbnailJpeg(from: sampleBuffer) {
+                cb(jpeg)
             }
         } else if mediaType == kCMMediaType_Audio {
             if let block = CMSampleBufferGetDataBuffer(sampleBuffer) {

@@ -575,6 +575,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "token": f"{header}.{payload}.{sig}",
         })
 
+    # Lightweight live preview thumbnails for mobile K1..K4 switcher (in-memory)
+    preview_frames: dict[int, tuple[bytes, float]] = {}
+
+    @app.post("/api/preview/frame")
+    async def upload_preview_frame(
+        request: Request,
+        slot: int = Query(..., ge=1, le=9),
+    ) -> JSONResponse:
+        raw = await request.body()
+        if not raw or len(raw) > 400_000:
+            raise HTTPException(status_code=400, detail="INVALID_PREVIEW_SIZE")
+        preview_frames[slot] = (raw, time.time())
+        return JSONResponse({"ok": True, "slot": slot, "bytes": len(raw)})
+
+    @app.get("/api/preview/frame/{slot}")
+    async def get_preview_frame(slot: int) -> Response:
+        if slot < 1 or slot > 9 or slot not in preview_frames:
+            raise HTTPException(status_code=404, detail="NO_PREVIEW_FRAME")
+        raw, _ = preview_frames[slot]
+        return Response(
+            content=raw,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store, max-age=0"},
+        )
+
+    @app.get("/api/preview/status")
+    async def get_preview_status() -> JSONResponse:
+        now_t = time.time()
+        slots_info: dict[str, dict[str, Any]] = {}
+        for s in range(1, 5):
+            if s in preview_frames:
+                _, ts = preview_frames[s]
+                age_ms = max(0, int((now_t - ts) * 1000))
+                slots_info[str(s)] = {"online": age_ms < 6000, "age_ms": age_ms}
+            else:
+                slots_info[str(s)] = {"online": False, "age_ms": None}
+        return JSONResponse({"slots": slots_info})
+
     @app.get("/api/audit")
     async def get_audit(
         request: Request,
