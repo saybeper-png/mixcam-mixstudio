@@ -50,6 +50,7 @@ struct ContentView: View {
     @EnvironmentObject var camera: CameraManager
     @EnvironmentObject var ws: ControlWebSocketClient
     @State private var showConnectSheet = false
+    @State private var showStudioSheet = false
     @State private var showQrScanner = false
     @State private var showGridGuides = false
     @StateObject private var horizon = HorizonMonitor()
@@ -235,6 +236,10 @@ struct ContentView: View {
                         Button("OLED") {
                             camera.setOledLockMode(true)
                         }
+                        Button("🎛 Пульт") {
+                            showStudioSheet = true
+                        }
+                        .tint(.blue.opacity(0.85))
                         Button(showGridGuides ? "Сетка: ВКЛ" : "Сетка") {
                             showGridGuides.toggle()
                         }
@@ -259,6 +264,14 @@ struct ContentView: View {
             if !ws.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !ws.isConnected {
                 ws.connect()
             }
+        }
+        .sheet(isPresented: $showStudioSheet) {
+            StudioSheetView(
+                serverHost: ws.serverHost,
+                port: ws.port,
+                useTls: ws.useTls,
+                token: ws.token
+            )
         }
         .sheet(isPresented: $showConnectSheet) {
             NavigationStack {

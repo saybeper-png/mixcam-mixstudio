@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -367,6 +368,7 @@ private fun MixCamScreen(
         "PVW" -> Color.Green
         else -> Color.DarkGray
     }
+    var showStudioConsole by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -513,8 +515,41 @@ private fun MixCamScreen(
                         Button(onClick = onToggleAeAf) { Text(if (aeAfLocked) "AE/AF: LOCK" else "AE/AF: AUTO") }
                         Button(onClick = onToggleWs) { Text(if (wsConnected) "Откл. WS" else "Подкл. WS") }
                         Button(onClick = onToggleOled) { Text("OLED") }
+                        Button(onClick = { showStudioConsole = true }) { Text("🎛 Пульт") }
                         Button(onClick = onToggleScopeGrid) { Text(if (showScopeGrid) "Сетка: ВКЛ" else "Сетка") }
                     }
+                }
+            }
+        }
+
+        if (showStudioConsole) {
+            val scheme = if (useTls) "https" else "http"
+            val encToken = java.net.URLEncoder.encode(token.trim(), "UTF-8")
+            val studioUrl = "$scheme://${host.trim()}:${port.trim()}/studio" + if (token.isNotBlank()) "?token=$encToken" else ""
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        android.webkit.WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            webViewClient = android.webkit.WebViewClient()
+                            loadUrl(studioUrl)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                Button(
+                    onClick = { showStudioConsole = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                ) {
+                    Text("✕ Камера")
                 }
             }
         }
