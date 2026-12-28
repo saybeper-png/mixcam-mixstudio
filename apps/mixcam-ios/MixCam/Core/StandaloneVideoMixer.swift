@@ -1,7 +1,6 @@
 import CoreImage
 import CoreVideo
 import Foundation
-import UIKit
 
 public enum MixerTransitionMode: String, Sendable {
     case cut = "CUT"
