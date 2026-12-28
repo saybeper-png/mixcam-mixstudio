@@ -84,6 +84,8 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var zoomFactor: CGFloat = 1.0
     @Published var isFrontCamera = false
     @Published var audioLevelPct: Double = 0.0
+    @Published var audioPeakPct: Double = 0.0
+    @Published var recordingElapsedSec: Int = 0
     @Published var batteryPercent: Double = 100.0
     @Published var thermalLabel: String = "Норма"
     @Published var thermalWireState: String = "nominal"
@@ -111,6 +113,7 @@ final class CameraManager: NSObject, ObservableObject {
     private nonisolated let srtTransport = SrtTransportAdapter()
     private nonisolated let pipelineState = CapturePipelineState()
     private var statsTimer: Timer?
+    private var recTimer: Timer?
     private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
     private var previousBrightness: CGFloat?
 
@@ -482,6 +485,13 @@ final class CameraManager: NSObject, ObservableObject {
             try recorder.start(matchId: resolvedMatchId, tcStart: tcStart, width: 1920, height: 1080)
             pipelineState.isRecording = true
             isRecording = true
+            recordingElapsedSec = 0
+            recTimer?.invalidate()
+            recTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    self?.recordingElapsedSec += 1
+                }
+            }
         } catch {
             pipelineState.isRecording = false
             isRecording = false
@@ -492,6 +502,9 @@ final class CameraManager: NSObject, ObservableObject {
     func stopRecording() {
         pipelineState.isRecording = false
         isRecording = false
+        recTimer?.invalidate()
+        recTimer = nil
+        recordingElapsedSec = 0
         let rec = self.recorder
         Task {
             if let info = try? await rec.stop() {
@@ -591,7 +604,13 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapture
                     let rms = sqrt(sumSq / Double(max(1, count)))
                     let pct = min(100.0, max(0.0, rms * 280.0))
                     Task { @MainActor [weak self] in
-                        self?.audioLevelPct = pct
+                        guard let self else { return }
+                        self.audioLevelPct = pct
+                        if pct >= self.audioPeakPct {
+                            self.audioPeakPct = pct
+                        } else {
+                            self.audioPeakPct = max(pct, self.audioPeakPct - 2.5)
+                        }
                     }
                 }
             }

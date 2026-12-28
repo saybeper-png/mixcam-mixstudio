@@ -11,6 +11,10 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
     @Published var slot: Int = 2
     @Published var useTls: Bool = false
     @Published var measuredRttMs: Double = 0.0
+    @Published var homeScore: Int = 0
+    @Published var awayScore: Int = 0
+    @Published var homeFouls: Int = 0
+    @Published var awayFouls: Int = 0
 
     var onTallyChanged: (@Sendable (TallyState, Bool) -> Void)?
     var onRecordingCommand: (@Sendable (Bool, String?) -> Void)?
@@ -119,6 +123,36 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
         }
         sendRegister()
         startTelemetryLoop()
+        fetchInitialState()
+    }
+
+    private func fetchInitialState() {
+        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedToken.isEmpty else { return }
+        let scheme = useTls ? "https" : "http"
+        var comps = URLComponents()
+        comps.scheme = scheme
+        comps.host = serverHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        comps.port = port
+        comps.path = "/api/state"
+        guard let url = comps.url else { return }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(trimmedToken)", forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            guard let self, let data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let score = json["score"] as? [String: Any] else { return }
+            self.applyScorePayload(score)
+        }.resume()
+    }
+
+    private func applyScorePayload(_ payload: [String: Any]) {
+        Task { @MainActor in
+            if let hs = payload["home_score"] as? Int { self.homeScore = hs }
+            if let as_ = payload["away_score"] as? Int { self.awayScore = as_ }
+            if let hf = payload["home_fouls"] as? Int { self.homeFouls = hf }
+            if let af = payload["away_fouls"] as? Int { self.awayFouls = af }
+        }
     }
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
@@ -316,6 +350,12 @@ final class ControlWebSocketClient: NSObject, ObservableObject, URLSessionWebSoc
                   let cueText = payload["text"] as? String else { return }
             let durationMs = payload["duration_ms"] as? Int ?? 4000
             onCameraCue?(cueText, durationMs)
+        case "score.update":
+            applyScorePayload(payload)
+        case "state.snapshot":
+            if let score = payload["score"] as? [String: Any] {
+                applyScorePayload(score)
+            }
         default:
             break
         }

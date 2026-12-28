@@ -76,6 +76,24 @@ struct CameraPreviewLayer: UIViewRepresentable {
     }
 }
 
+private enum Haptics {
+    @MainActor static func tap() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+    @MainActor static func heavy() {
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+    }
+}
+
+private func fmtDuration(_ sec: Int) -> String {
+    let s = max(0, sec)
+    let h = s / 3600
+    let m = (s % 3600) / 60
+    let r = s % 60
+    if h > 0 { return String(format: "%d:%02d:%02d", h, m, r) }
+    return String(format: "%02d:%02d", m, r)
+}
+
 private struct ProHudButton: View {
     let icon: String
     let title: String
@@ -125,8 +143,8 @@ struct ContentView: View {
     @State private var hudHidden = false
     @State private var focusPoint: CGPoint?
     @State private var pinchStartZoom: CGFloat = 1.0
-    @State private var miniHomeScore: Int = 0
-    @State private var miniHomeFouls: Int = 0
+    @State private var miniTransition: String = "CUT"
+    @State private var recPulse = false
     @StateObject private var horizon = HorizonMonitor()
     @State private var burnInOffset = CGSize.zero
     @AppStorage("mixcam_srt_port") private var srtPort: Int = 8890
@@ -290,15 +308,32 @@ struct ContentView: View {
                             Text(String(format: "%.1fM", camera.currentBitrateMbps))
                                 .foregroundStyle(.cyan)
                         }
-                        // Live Microphone VU-bar
+                        // Live Microphone VU-bar with Peak Hold marker
                         ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.22)).frame(width: 34, height: 6)
+                            Capsule().fill(.white.opacity(0.22)).frame(width: 38, height: 6)
                             Capsule()
                                 .fill(camera.audioLevelPct > 85 ? Color.red : camera.audioLevelPct > 60 ? Color.yellow : Color.green)
-                                .frame(width: max(2, 34 * CGFloat(camera.audioLevelPct / 100.0)), height: 6)
+                                .frame(width: max(2, 38 * CGFloat(camera.audioLevelPct / 100.0)), height: 6)
+                            Rectangle()
+                                .fill(camera.audioPeakPct >= 90 ? Color.red : Color.white.opacity(0.9))
+                                .frame(width: 2, height: 8)
+                                .offset(x: min(36, 38 * CGFloat(camera.audioPeakPct / 100.0)))
                         }
                         if camera.isRecording {
-                            Circle().fill(.red).frame(width: 8, height: 8)
+                            HStack(spacing: 3) {
+                                Circle()
+                                    .fill(.red)
+                                    .frame(width: 8, height: 8)
+                                    .opacity(recPulse ? 0.35 : 1.0)
+                                    .onAppear {
+                                        withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
+                                            recPulse = true
+                                        }
+                                    }
+                                    .onDisappear { recPulse = false }
+                                Text(fmtDuration(camera.recordingElapsedSec))
+                                    .foregroundStyle(.red)
+                            }
                         }
                         Spacer(minLength: 4)
                         Button {
@@ -364,20 +399,41 @@ struct ContentView: View {
                                             title: "КАМ \(camSlot)",
                                             activeColor: camSlot == ws.slot ? .red.opacity(0.85) : nil
                                         ) {
-                                            ws.sendQuickCommand(type: "scene.switch", payload: ["scene_id": "cam\(camSlot)_main", "transition": "CUT", "dur_ms": 0])
+                                            Haptics.tap()
+                                            let dur = miniTransition == "MIX" ? 500 : 0
+                                            ws.sendQuickCommand(type: "scene.switch", payload: ["scene_id": "cam\(camSlot)_main", "transition": miniTransition, "dur_ms": dur])
                                         }
+                                    }
+                                    ProHudButton(
+                                        icon: "arrow.left.arrow.right",
+                                        title: miniTransition,
+                                        activeColor: miniTransition == "MIX" ? .blue.opacity(0.85) : .black.opacity(0.7)
+                                    ) {
+                                        Haptics.tap()
+                                        miniTransition = (miniTransition == "CUT") ? "MIX" : "CUT"
                                     }
                                 }
                                 HStack(spacing: 6) {
-                                    ProHudButton(icon: "soccerball", title: "ГОЛ (\(miniHomeScore))", activeColor: .green.opacity(0.82)) {
-                                        miniHomeScore += 1
-                                        ws.sendQuickCommand(type: "score.update", payload: ["home_score": miniHomeScore])
+                                    ProHudButton(icon: "soccerball", title: "ДОМ +1 (\(ws.homeScore))", activeColor: .green.opacity(0.82)) {
+                                        Haptics.heavy()
+                                        let next = ws.homeScore + 1
+                                        ws.homeScore = next
+                                        ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
                                     }
-                                    ProHudButton(icon: "exclamationmark.triangle.fill", title: "ФОЛ (\(miniHomeFouls))", activeColor: .orange.opacity(0.85)) {
-                                        miniHomeFouls += 1
-                                        ws.sendQuickCommand(type: "score.update", payload: ["home_fouls": miniHomeFouls])
+                                    ProHudButton(icon: "soccerball.inverse", title: "ГОСТЬ +1 (\(ws.awayScore))", activeColor: .cyan.opacity(0.82)) {
+                                        Haptics.heavy()
+                                        let next = ws.awayScore + 1
+                                        ws.awayScore = next
+                                        ws.sendQuickCommand(type: "score.update", payload: ["away_score": next])
                                     }
-                                    ProHudButton(icon: "arrow.counterclockwise.circle.fill", title: "ПОВТОР 12с", activeColor: .purple.opacity(0.85)) {
+                                    ProHudButton(icon: "exclamationmark.triangle.fill", title: "ФОЛ (\(ws.homeFouls))", activeColor: .orange.opacity(0.85)) {
+                                        Haptics.tap()
+                                        let next = ws.homeFouls + 1
+                                        ws.homeFouls = next
+                                        ws.sendQuickCommand(type: "score.update", payload: ["home_fouls": next])
+                                    }
+                                    ProHudButton(icon: "arrow.counterclockwise.circle.fill", title: "ПОВТОР", activeColor: .purple.opacity(0.85)) {
+                                        Haptics.heavy()
                                         ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "HIGHLIGHT"])
                                     }
                                 }
@@ -439,6 +495,7 @@ struct ContentView: View {
                                     title: camera.isStreaming ? "СТОП" : "LIVE",
                                     activeColor: camera.isStreaming ? .red.opacity(0.88) : .blue.opacity(0.85)
                                 ) {
+                                    Haptics.heavy()
                                     if camera.isStreaming {
                                         camera.stopStreaming()
                                     } else {
@@ -457,6 +514,7 @@ struct ContentView: View {
                                     title: camera.isRecording ? "СТОП" : "REC",
                                     activeColor: camera.isRecording ? .red.opacity(0.88) : nil
                                 ) {
+                                    Haptics.heavy()
                                     if camera.isRecording { camera.stopRecording() }
                                     else { camera.startRecording(matchId: camera.currentMatchId) }
                                 }
