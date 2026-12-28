@@ -389,6 +389,14 @@ private fun MixCamScreen(
                     drawLine(c, androidx.compose.ui.geometry.Offset(0f, h / 3f), androidx.compose.ui.geometry.Offset(w, h / 3f), strokeWidth = 2f)
                     drawLine(c, androidx.compose.ui.geometry.Offset(0f, 2f * h / 3f), androidx.compose.ui.geometry.Offset(w, 2f * h / 3f), strokeWidth = 2f)
 
+                    // 80% Safe Title margin (Broadcast guide)
+                    drawRect(
+                        color = Color.Cyan.copy(alpha = 0.3f),
+                        topLeft = androidx.compose.ui.geometry.Offset(w * 0.1f, h * 0.1f),
+                        size = androidx.compose.ui.geometry.Size(w * 0.8f, h * 0.8f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f)
+                    )
+
                     // 90% Safe Action margin
                     val safeColor = Color.White.copy(alpha = 0.35f)
                     drawRect(

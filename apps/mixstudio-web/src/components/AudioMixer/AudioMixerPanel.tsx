@@ -38,6 +38,9 @@ export function AudioMixerPanel({
   const [levels, setLevels] = useState<Record<string, number>>({});
   const [limiterOn, setLimiterOn] = useState(true);
   const [gateOn, setGateOn] = useState(true);
+  const [eqLow, setEqLow] = useState(0);
+  const [eqMid, setEqMid] = useState(0);
+  const [eqHigh, setEqHigh] = useState(0);
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
   const [selectedSinkId, setSelectedSinkId] = useState<string>("");
   const metersRef = useRef<Record<string, StreamAudioMeter>>({});
@@ -70,9 +73,10 @@ export function AudioMixerPanel({
         metersRef.current[ch.id] = new StreamAudioMeter();
       }
       metersRef.current[ch.id].setLimiter(limiterOn);
+      metersRef.current[ch.id].setEq(eqLow, eqMid, eqHigh);
       metersRef.current[ch.id].attach(whepStreams?.[slot] ?? null);
     }
-  }, [channels, whepStreams, limiterOn]);
+  }, [channels, whepStreams, limiterOn, eqLow, eqMid, eqHigh]);
 
   useEffect(() => {
     return () => {
@@ -155,6 +159,26 @@ export function AudioMixerPanel({
             {ducking ? "🎙 Дакинг −12 dB" : "🎙 Дакинг"}
           </button>
         </div>
+      </div>
+      <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", padding: "6px 10px", marginBottom: 8, background: "#0b1120", border: "1px solid var(--border)", borderRadius: 6, fontSize: 10 }}>
+        <strong style={{ color: "#93c5fd" }}>3-полосный EQ (Мастер/DSP):</strong>
+        <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
+          <span>Bass {eqLow > 0 ? `+${eqLow}` : eqLow}dB</span>
+          <input type="range" min={-12} max={12} value={eqLow} onChange={(e) => setEqLow(Number(e.target.value))} style={{ width: 70 }} />
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
+          <span>Mid {eqMid > 0 ? `+${eqMid}` : eqMid}dB</span>
+          <input type="range" min={-12} max={12} value={eqMid} onChange={(e) => setEqMid(Number(e.target.value))} style={{ width: 70 }} />
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
+          <span>High {eqHigh > 0 ? `+${eqHigh}` : eqHigh}dB</span>
+          <input type="range" min={-12} max={12} value={eqHigh} onChange={(e) => setEqHigh(Number(e.target.value))} style={{ width: 70 }} />
+        </label>
+        {(eqLow !== 0 || eqMid !== 0 || eqHigh !== 0) && (
+          <button className="btn-sm" style={{ fontSize: 9.5, padding: "1px 6px" }} onClick={() => { setEqLow(0); setEqMid(0); setEqHigh(0); }}>
+            ↺ 0 dB
+          </button>
+        )}
       </div>
       <div className="mixer-grid">
         {channels.map((ch) => (

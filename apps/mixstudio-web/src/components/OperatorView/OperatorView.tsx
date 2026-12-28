@@ -121,6 +121,50 @@ export function OperatorView(props: OperatorViewProps) {
       return null;
     }
   });
+  const [dskOffsets, setDskOffsets] = useState<Record<"logo" | "lower_third" | "pip", { x: number; y: number }>>(() => {
+    try {
+      const raw = window.localStorage.getItem("mixcam_dsk_offsets");
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return { logo: { x: 0, y: 0 }, lower_third: { x: 0, y: 0 }, pip: { x: 0, y: 0 } };
+  });
+  const [socialQueue, setSocialQueue] = useState<Array<{ author: string; text: string }>>([
+    { author: "@fan_futsal", text: "Отличный сейв вратаря! Ждём гол!" },
+    { author: "@coach_tv", text: "Какой темп во втором тайме!" },
+  ]);
+
+  const startDskDrag = (key: "logo" | "lower_third" | "pip", e: React.PointerEvent) => {
+    if (telestrationOn) return;
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = dskOffsets[key];
+    const onMove = (ev: PointerEvent) => {
+      const next = {
+        ...dskOffsets,
+        [key]: { x: Math.round(orig.x + (ev.clientX - startX)), y: Math.round(orig.y + (ev.clientY - startY)) },
+      };
+      setDskOffsets(next);
+    };
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      const finalOffsets = {
+        ...dskOffsets,
+        [key]: { x: Math.round(orig.x + (ev.clientX - startX)), y: Math.round(orig.y + (ev.clientY - startY)) },
+      };
+      setDskOffsets(finalOffsets);
+      try {
+        window.localStorage.setItem("mixcam_dsk_offsets", JSON.stringify(finalOffsets));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
   const metersRef = useRef<Record<number, StreamAudioMeter>>({});
   const uvcAdaptersRef = useRef<Partial<Record<5 | 6, UvcCameraSourceAdapter>>>({});
   const pgmReplayVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -840,11 +884,21 @@ export function OperatorView(props: OperatorViewProps) {
               )}
 
               {isLayerOn("logo") && (
-                <div className="op-logo-badge">
+                <div
+                  className="op-logo-badge"
+                  onPointerDown={(e) => startDskDrag("logo", e)}
+                  style={{
+                    transform: `translate(${dskOffsets.logo.x}px, ${dskOffsets.logo.y}px)`,
+                    cursor: telestrationOn ? "default" : "grab",
+                    touchAction: "none",
+                  }}
+                  title="Перетащите логотип мышкой/пальцем"
+                >
                   {customLogoDataUrl ? (
                     <img
                       src={customLogoDataUrl}
                       alt="Логотип"
+                      draggable={false}
                       style={{ maxHeight: 26, maxWidth: 110, objectFit: "contain", display: "block" }}
                     />
                   ) : (
@@ -854,7 +908,16 @@ export function OperatorView(props: OperatorViewProps) {
               )}
 
               {isLayerOn("lower_third") && (
-                <div className="op-lower-third">
+                <div
+                  className="op-lower-third"
+                  onPointerDown={(e) => startDskDrag("lower_third", e)}
+                  style={{
+                    transform: `translate(${dskOffsets.lower_third.x}px, ${dskOffsets.lower_third.y}px)`,
+                    cursor: telestrationOn ? "default" : "grab",
+                    touchAction: "none",
+                  }}
+                  title="Перетащите титр мышкой/пальцем"
+                >
                   <strong>{lowerTitle}</strong>
                   <div style={{ fontSize: 9, opacity: 0.85 }}>{lowerSubtitle}</div>
                 </div>
@@ -881,7 +944,16 @@ export function OperatorView(props: OperatorViewProps) {
               )}
 
               {isLayerOn("pip") && (
-                <div className="op-pip-box">
+                <div
+                  className="op-pip-box"
+                  onPointerDown={(e) => startDskDrag("pip", e)}
+                  style={{
+                    transform: `translate(${dskOffsets.pip.x}px, ${dskOffsets.pip.y}px)`,
+                    cursor: telestrationOn ? "default" : "grab",
+                    touchAction: "none",
+                  }}
+                  title="Перетащите PiP-окно мышкой/пальцем"
+                >
                   {renderSlotFeed(props.pvwSlot, pvwCam, pvwMedia, false)}
                 </div>
               )}
@@ -1208,6 +1280,17 @@ export function OperatorView(props: OperatorViewProps) {
             />
             <button
               className="btn-sm"
+              style={{ fontSize: 10 }}
+              onClick={() => {
+                if (!socialText.trim()) return;
+                setSocialQueue((q) => [...q.slice(-7), { author: socialAuthor.trim() || "@viewer", text: socialText.trim() }]);
+              }}
+              title="Добавить комментарий в очередь"
+            >
+              + В очередь
+            </button>
+            <button
+              className="btn-sm"
               style={{
                 fontSize: 10,
                 background: socialActive ? "#b91c1c" : "#15803d",
@@ -1218,6 +1301,22 @@ export function OperatorView(props: OperatorViewProps) {
             >
               {socialActive ? "Скрыть" : "В эфир"}
             </button>
+            <div style={{ display: "flex", gap: 4, width: "100%", flexWrap: "wrap", marginTop: 4 }}>
+              {socialQueue.map((item, idx) => (
+                <button
+                  key={`${item.author}-${idx}`}
+                  className="btn-sm"
+                  style={{ fontSize: 9.5, padding: "2px 6px", borderColor: "#0284c7" }}
+                  onClick={() => {
+                    setSocialAuthor(item.author);
+                    setSocialText(item.text);
+                    setSocialActive(true);
+                  }}
+                >
+                  {item.author}: {item.text.slice(0, 24)}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -1296,6 +1395,22 @@ export function OperatorView(props: OperatorViewProps) {
                   ✕ Лого
                 </button>
               )}
+              <button
+                className="btn-sm"
+                style={{ fontSize: 9.5, padding: "2px 6px" }}
+                onClick={() => {
+                  const zero = { logo: { x: 0, y: 0 }, lower_third: { x: 0, y: 0 }, pip: { x: 0, y: 0 } };
+                  setDskOffsets(zero);
+                  try {
+                    window.localStorage.removeItem("mixcam_dsk_offsets");
+                  } catch {
+                    // ignore
+                  }
+                }}
+                title="Сбросить позиции логотипа, титра и PiP"
+              >
+                ↺ Поз.
+              </button>
             </div>
           </div>
         )}

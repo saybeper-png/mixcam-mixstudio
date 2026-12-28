@@ -7,12 +7,16 @@ export class StreamAudioMeter {
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
+  private lowEq: BiquadFilterNode | null = null;
+  private midEq: BiquadFilterNode | null = null;
+  private highEq: BiquadFilterNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private monitorGain: GainNode | null = null;
   private bins: Uint8Array<ArrayBuffer> | null = null;
   private currentStream: MediaStream | null = null;
   private pflEnabled = false;
   private limiterEnabled = true;
+  private eqGains = { low: 0, mid: 0, high: 0 };
 
   attach(stream: MediaStream | null): void {
     if (stream === this.currentStream) return;
@@ -25,6 +29,22 @@ export class StreamAudioMeter {
       if (!AudioCtx) return;
       const ctx = new AudioCtx();
       const source = ctx.createMediaStreamSource(stream);
+      const lowEq = ctx.createBiquadFilter();
+      lowEq.type = "lowshelf";
+      lowEq.frequency.value = 120;
+      lowEq.gain.value = this.eqGains.low;
+
+      const midEq = ctx.createBiquadFilter();
+      midEq.type = "peaking";
+      midEq.frequency.value = 1000;
+      midEq.Q.value = 1.0;
+      midEq.gain.value = this.eqGains.mid;
+
+      const highEq = ctx.createBiquadFilter();
+      highEq.type = "highshelf";
+      highEq.frequency.value = 6000;
+      highEq.gain.value = this.eqGains.high;
+
       const compressor = ctx.createDynamicsCompressor();
       compressor.threshold.value = this.limiterEnabled ? -3.0 : 0.0;
       compressor.knee.value = 6.0;
@@ -37,13 +57,19 @@ export class StreamAudioMeter {
       const monitorGain = ctx.createGain();
       monitorGain.gain.value = this.pflEnabled ? 1.0 : 0.0;
 
-      source.connect(compressor);
+      source.connect(lowEq);
+      lowEq.connect(midEq);
+      midEq.connect(highEq);
+      highEq.connect(compressor);
       compressor.connect(analyser);
       compressor.connect(monitorGain);
       monitorGain.connect(ctx.destination);
 
       this.ctx = ctx;
       this.source = source;
+      this.lowEq = lowEq;
+      this.midEq = midEq;
+      this.highEq = highEq;
       this.compressor = compressor;
       this.analyser = analyser;
       this.monitorGain = monitorGain;
@@ -51,6 +77,13 @@ export class StreamAudioMeter {
     } catch {
       this.detach();
     }
+  }
+
+  setEq(lowDb: number, midDb: number, highDb: number): void {
+    this.eqGains = { low: lowDb, mid: midDb, high: highDb };
+    if (this.lowEq) this.lowEq.gain.value = lowDb;
+    if (this.midEq) this.midEq.gain.value = midDb;
+    if (this.highEq) this.highEq.gain.value = highDb;
   }
 
   setLimiter(enabled: boolean): void {
@@ -98,6 +131,9 @@ export class StreamAudioMeter {
   detach(): void {
     try {
       this.source?.disconnect();
+      this.lowEq?.disconnect();
+      this.midEq?.disconnect();
+      this.highEq?.disconnect();
       this.compressor?.disconnect();
       this.analyser?.disconnect();
       this.monitorGain?.disconnect();
@@ -107,6 +143,9 @@ export class StreamAudioMeter {
     }
     this.ctx = null;
     this.source = null;
+    this.lowEq = null;
+    this.midEq = null;
+    this.highEq = null;
     this.compressor = null;
     this.analyser = null;
     this.monitorGain = null;

@@ -124,6 +124,12 @@ struct ContentView: View {
                         }
                         .stroke(.yellow.opacity(0.45), lineWidth: 1)
 
+                        // 80% Safe Title margin (Zebra/Broadcast guide)
+                        Rectangle()
+                            .stroke(.cyan.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                            .frame(width: w * 0.8, height: h * 0.8)
+                            .position(x: w / 2, y: h / 2)
+
                         // 90% Safe Action margin
                         Rectangle()
                             .stroke(.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))

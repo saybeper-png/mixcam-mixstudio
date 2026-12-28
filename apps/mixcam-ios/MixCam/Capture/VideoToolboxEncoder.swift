@@ -166,6 +166,15 @@ public final class VideoToolboxEncoder: @unchecked Sendable, IEncoder {
         }
     }
 
+    public func updateBitrate(bps: Int) {
+        lock.lock()
+        let vt = session
+        lock.unlock()
+        guard let vt else { return }
+        let clamped = max(1_500_000, min(16_000_000, bps))
+        VTSessionSetProperty(vt, key: kVTCompressionPropertyKey_AverageBitRate, value: clamped as CFNumber)
+    }
+
     public func stop() {
         lock.lock()
         let vt = session

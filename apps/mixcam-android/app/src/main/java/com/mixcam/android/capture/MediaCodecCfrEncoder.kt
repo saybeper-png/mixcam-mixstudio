@@ -3,6 +3,7 @@ package com.mixcam.android.capture
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.os.Bundle
 import android.view.Surface
 import com.mixcam.android.core.EncodedVideoChunk
 import com.mixcam.android.core.IEncoder
@@ -57,6 +58,17 @@ class MediaCodecCfrEncoder : IEncoder {
                     enc.releaseOutputBuffer(outIndex, false)
                 }
             }
+        }
+    }
+
+    fun updateBitrate(bps: Int) {
+        val enc = codec ?: return
+        val clamped = bps.coerceIn(1_500_000, 16_000_000)
+        runCatching {
+            val params = Bundle().apply {
+                putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, clamped)
+            }
+            enc.setParameters(params)
         }
     }
 
