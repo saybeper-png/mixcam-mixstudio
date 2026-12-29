@@ -153,6 +153,9 @@ struct ContentView: View {
     @State private var manualShutter: Int32 = 120
     @State private var showChatOverlay = false
     @State private var showZebraGuides = false
+    @State private var showAiFraming = false
+    @State private var aiFrameState = AutoFrameState(centerX: 0.5, centerY: 0.5, targetZoom: 1.0, ballSpeed: 0.0, modeLabel: "ШИРОКИЙ")
+    private let aiController = AutoFramingController()
     @State private var intercomStatusText: String?
     @State private var hudToastText: String?
     @State private var hudHidden = false
@@ -237,6 +240,16 @@ struct ContentView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
                             .background(.black.opacity(0.6), in: Capsule())
+                            .allowsHitTesting(false)
+                    }
+
+                    if showAiFraming {
+                        Text(String(format: "AI PTZ · %.1f× · %@ (v=%.2f)", aiFrameState.targetZoom, aiFrameState.modeLabel, aiFrameState.ballSpeed))
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Color.green.opacity(0.9), in: Capsule())
                             .allowsHitTesting(false)
                     }
 
@@ -339,6 +352,32 @@ struct ContentView: View {
                             .scaledToFill()
                             .opacity(0.85)
                             .allowsHitTesting(false)
+                    }
+                    if showAiFraming {
+                        GeometryReader { geo in
+                            let fw = geo.size.width / CGFloat(aiFrameState.targetZoom)
+                            let fh = geo.size.height / CGFloat(aiFrameState.targetZoom)
+                            let cx = max(fw / 2, min(geo.size.width - fw / 2, geo.size.width * CGFloat(aiFrameState.centerX)))
+                            let cy = max(fh / 2, min(geo.size.height - fh / 2, geo.size.height * CGFloat(aiFrameState.centerY)))
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 8)
+                                    .stroke(Color.green.opacity(0.88), style: StrokeStyle(lineWidth: 2, dash: [8, 5]))
+                                    .frame(width: fw, height: fh)
+                                    .position(x: cx, y: cy)
+                                Circle()
+                                    .fill(Color.yellow)
+                                    .frame(width: 10, height: 10)
+                                    .position(x: geo.size.width * CGFloat(aiFrameState.centerX), y: geo.size.height * CGFloat(aiFrameState.centerY))
+                            }
+                            .task {
+                                aiController.reset()
+                                while !Task.isCancelled && showAiFraming {
+                                    aiFrameState = aiController.stepDemo(dt: 0.08)
+                                    try? await Task.sleep(for: .milliseconds(80))
+                                }
+                            }
+                        }
+                        .allowsHitTesting(false)
                     }
                 }
                 .ignoresSafeArea()
@@ -547,6 +586,16 @@ struct ContentView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
                             .background(.black.opacity(0.6), in: Capsule())
+                            .allowsHitTesting(false)
+                    }
+
+                    if showAiFraming {
+                        Text(String(format: "AI PTZ · %.1f× · %@ (v=%.2f)", aiFrameState.targetZoom, aiFrameState.modeLabel, aiFrameState.ballSpeed))
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Color.green.opacity(0.9), in: Capsule())
                             .allowsHitTesting(false)
                     }
 
@@ -848,6 +897,17 @@ struct ContentView: View {
                                     .frame(minWidth: 32, minHeight: 30)
                                     .background(showZebraGuides ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.ultraThinMaterial))
                                     .foregroundStyle(showZebraGuides ? .black : .white)
+                                    .clipShape(Capsule())
+                            }
+                            Button {
+                                Haptics.tap()
+                                withAnimation(.easeOut(duration: 0.2)) { showAiFraming.toggle() }
+                            } label: {
+                                Text("AI")
+                                    .font(.system(size: 9.5, weight: .black))
+                                    .frame(minWidth: 30, minHeight: 30)
+                                    .background(showAiFraming ? AnyShapeStyle(Color.green) : AnyShapeStyle(.ultraThinMaterial))
+                                    .foregroundStyle(showAiFraming ? .black : .white)
                                     .clipShape(Capsule())
                             }
                             Button {

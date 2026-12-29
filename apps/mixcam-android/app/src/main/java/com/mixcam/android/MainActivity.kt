@@ -86,6 +86,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.mixcam.android.capture.AudioLevelMonitor
+import com.mixcam.android.core.AutoFrameState
+import com.mixcam.android.core.AutoFramingController
 import com.mixcam.android.core.VideoCodecProfile
 import com.mixcam.android.transport.ControlWsClient
 import com.mixcam.android.transport.LiveKitIntercomClient
@@ -637,6 +639,9 @@ private fun MixCamScreen(
     var showSettingsFields by remember { mutableStateOf(false) }
     var showChatOverlay by remember { mutableStateOf(false) }
     var showZebraAssist by remember { mutableStateOf(false) }
+    var showAiFraming by remember { mutableStateOf(false) }
+    val aiController = remember { AutoFramingController() }
+    var aiFrameState by remember { mutableStateOf(AutoFrameState(0.5f, 0.5f, 1.0f, 0f, "ШИРОКИЙ")) }
     var selectedZoom by remember { mutableStateOf(1f) }
     var intercomToast by remember { mutableStateOf<String?>(null) }
     var miniTransition by remember { mutableStateOf("CUT") }
@@ -645,6 +650,15 @@ private fun MixCamScreen(
 
     LaunchedEffect(appMode) {
         showMiniConsole = appMode != "camera"
+    }
+
+    LaunchedEffect(showAiFraming) {
+        if (!showAiFraming) return@LaunchedEffect
+        aiController.reset()
+        while (true) {
+            aiFrameState = aiController.stepDemo(0.08)
+            delay(80L)
+        }
     }
 
     LaunchedEffect(pipelineRunning) {
@@ -805,6 +819,28 @@ private fun MixCamScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
+            if (showAiFraming) {
+                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                    val fw = size.width / aiFrameState.targetZoom
+                    val fh = size.height / aiFrameState.targetZoom
+                    val cx = (size.width * aiFrameState.centerX).coerceIn(fw / 2f, size.width - fw / 2f)
+                    val cy = (size.height * aiFrameState.centerY).coerceIn(fh / 2f, size.height - fh / 2f)
+                    drawRect(
+                        color = Color(0xFF22C55E),
+                        topLeft = androidx.compose.ui.geometry.Offset(cx - fw / 2f, cy - fh / 2f),
+                        size = androidx.compose.ui.geometry.Size(fw, fh),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4f)
+                    )
+                    drawCircle(
+                        color = Color(0xFFFACC15),
+                        radius = 10f,
+                        center = androidx.compose.ui.geometry.Offset(
+                            size.width * aiFrameState.centerX,
+                            size.height * aiFrameState.centerY
+                        )
+                    )
+                }
+            }
             if (showScopeGrid) {
                 androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
@@ -1089,6 +1125,18 @@ private fun MixCamScreen(
                                 .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
                                 .clickable { intercomToast = null }
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    if (showAiFraming) {
+                        Text(
+                            text = String.format(Locale.US, "AI PTZ · %.1f× · %s (v=%.2f)", aiFrameState.targetZoom, aiFrameState.modeLabel, aiFrameState.ballSpeed),
+                            color = Color.Black,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .background(Color(0xE622C55E), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
 
@@ -1574,6 +1622,25 @@ private fun MixCamScreen(
                                 Text(
                                     if (autoFocusEnabled) "AF" else "MF",
                                     color = if (autoFocusEnabled) Color.White else Color.Black,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    showAiFraming = !showAiFraming
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(horizontal = 3.dp).height(26.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (showAiFraming) Color(0xFF22C55E) else Color(0x99000000)
+                                )
+                            ) {
+                                Text(
+                                    "AI",
+                                    color = if (showAiFraming) Color.Black else Color.White,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1
