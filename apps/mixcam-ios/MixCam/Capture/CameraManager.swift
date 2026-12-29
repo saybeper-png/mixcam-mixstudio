@@ -138,6 +138,7 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var tallyState: TallyState = .off
     @Published var isOledLockMode = false
     @Published var isAeAfLocked = false
+    @Published var isAutoFocusEnabled = true
     @Published var zoomFactor: CGFloat = 1.0
     @Published var isFrontCamera = false
     @Published var audioLevelPct: Double = 0.0
@@ -441,6 +442,28 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    func setAutoFocusEnabled(_ enabled: Bool) {
+        isAutoFocusEnabled = enabled
+        guard let device = videoDevice else { return }
+        sessionQueue.async {
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                if enabled {
+                    if device.isFocusModeSupported(.continuousAutoFocus) {
+                        device.focusMode = .continuousAutoFocus
+                    }
+                } else {
+                    if device.isFocusModeSupported(.locked) {
+                        device.focusMode = .locked
+                    }
+                }
+            } catch {
+                // ignore config error
+            }
+        }
+    }
+
     func applyRemoteControl(param: String, value: Double) {
         guard let device = videoDevice else { return }
         sessionQueue.async {
@@ -458,6 +481,7 @@ final class CameraManager: NSObject, ObservableObject {
                     if device.isFocusModeSupported(.locked) {
                         let lensPos = Float(max(0.0, min(1.0, value / 100.0)))
                         device.setFocusModeLocked(lensPosition: lensPos)
+                        Task { @MainActor [weak self] in self?.isAutoFocusEnabled = false }
                     }
                 case "wb":
                     if device.isWhiteBalanceModeSupported(.locked) {

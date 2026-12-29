@@ -43,6 +43,10 @@ class Camera2CfrController(private val context: Context) {
         private set
 
     @Volatile
+    var isAutoFocusEnabled: Boolean = true
+        private set
+
+    @Volatile
     var isFrontCamera: Boolean = false
         private set
 
@@ -165,8 +169,16 @@ class Camera2CfrController(private val context: Context) {
 
     fun toggleAeAfLock(): Boolean {
         isAeAfLocked = !isAeAfLocked
+        if (isAeAfLocked) isAutoFocusEnabled = false
         applyRepeatingRequest()
         return isAeAfLocked
+    }
+
+    fun toggleAutoFocus(): Boolean {
+        isAutoFocusEnabled = !isAutoFocusEnabled
+        if (isAutoFocusEnabled) isAeAfLocked = false
+        applyRepeatingRequest()
+        return isAutoFocusEnabled
     }
 
     fun toggleCameraFacing(): Boolean {
@@ -207,7 +219,7 @@ class Camera2CfrController(private val context: Context) {
                 }
                 set(
                     CaptureRequest.CONTROL_AF_MODE,
-                    if (isAeAfLocked) CaptureRequest.CONTROL_AF_MODE_OFF
+                    if (!isAutoFocusEnabled || isAeAfLocked) CaptureRequest.CONTROL_AF_MODE_OFF
                     else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
                 )
             }

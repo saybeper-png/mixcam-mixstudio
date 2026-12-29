@@ -135,6 +135,8 @@ class CameraCaptureService : Service() {
 
     fun toggleAeAfLock(): Boolean = cameraController.toggleAeAfLock()
 
+    fun toggleAutoFocus(): Boolean = cameraController.toggleAutoFocus()
+
     fun toggleCameraFacing(): Boolean = cameraController.toggleCameraFacing()
 
     fun applyRemoteControl(param: String, value: Double) = cameraController.applyRemoteControl(param, value)

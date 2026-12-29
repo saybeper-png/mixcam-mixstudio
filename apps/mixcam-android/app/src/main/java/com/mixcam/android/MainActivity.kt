@@ -145,6 +145,7 @@ class MainActivity : ComponentActivity() {
     private var wsConnected by mutableStateOf(false)
     private var pipelineRunning by mutableStateOf(false)
     private var aeAfLocked by mutableStateOf(false)
+    private var autoFocusEnabled by mutableStateOf(true)
     private var statusText by mutableStateOf("Отключено")
     private var activeCueText by mutableStateOf<String?>(null)
     private val cueHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -362,6 +363,12 @@ class MainActivity : ComponentActivity() {
                         val front = captureService?.toggleCameraFacing() ?: false
                         statusText = if (front) "Фронтальная камера" else "Основная камера"
                     },
+                    autoFocusEnabled = autoFocusEnabled,
+                    onToggleAutoFocus = {
+                        autoFocusEnabled = captureService?.toggleAutoFocus() ?: !autoFocusEnabled
+                        aeAfLocked = if (autoFocusEnabled) false else aeAfLocked
+                        statusText = if (autoFocusEnabled) "Фокус: AF авто" else "Фокус: MF ручной"
+                    },
                     onCapturePreviewThumb = { callback ->
                         val surf = previewSurface
                         if (surf != null && surf.isValid) {
@@ -565,6 +572,8 @@ private fun MixCamScreen(
     onToggleOrientationLock: () -> Unit,
     onLocalZoom: (Float) -> Unit,
     onToggleCameraFacing: () -> Unit,
+    autoFocusEnabled: Boolean,
+    onToggleAutoFocus: () -> Unit,
     onCapturePreviewThumb: ((ByteArray) -> Unit) -> Unit,
     onStoreHostFrame: (Int, ByteArray) -> Unit,
     chatMessages: List<String>,
@@ -1550,6 +1559,25 @@ private fun MixCamScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0x99000000))
                             ) {
                                 Text("🔄", fontSize = 11.sp, maxLines = 1)
+                            }
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onToggleAutoFocus()
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(horizontal = 3.dp).height(26.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (autoFocusEnabled) Color(0xFF15803D) else Color(0xFFFACC15)
+                                )
+                            ) {
+                                Text(
+                                    if (autoFocusEnabled) "AF" else "MF",
+                                    color = if (autoFocusEnabled) Color.White else Color.Black,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }

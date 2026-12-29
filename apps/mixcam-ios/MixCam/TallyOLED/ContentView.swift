@@ -889,7 +889,7 @@ struct ContentView: View {
                                         manualParam == "ev" ? String(format: "%+.1f", manualEv) :
                                         manualParam == "iso" ? "ISO \(Int(manualIso)) · 1/\(manualShutter)" :
                                         manualParam == "wb" ? "\(Int(manualWb))K" :
-                                        "\(Int(manualFocus))%"
+                                        (camera.isAutoFocusEnabled ? "AF авто" : "MF \(Int(manualFocus))%")
                                     )
                                     .font(.caption2.monospaced().bold())
                                     .foregroundStyle(.yellow)
@@ -918,8 +918,23 @@ struct ContentView: View {
                                     Slider(value: $manualWb, in: 2800...7500, step: 100)
                                         .onChange(of: manualWb) { _, v in camera.applyRemoteControl(param: "wb", value: v) }
                                 } else {
-                                    Slider(value: $manualFocus, in: 0...100, step: 1)
-                                        .onChange(of: manualFocus) { _, v in camera.applyRemoteControl(param: "focus", value: v) }
+                                    HStack(spacing: 8) {
+                                        Button(camera.isAutoFocusEnabled ? "AF ✓" : "AF авто") {
+                                            Haptics.tap()
+                                            camera.setAutoFocusEnabled(true)
+                                        }
+                                        .font(.system(size: 10, weight: .bold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(camera.isAutoFocusEnabled ? Color.green : Color.black.opacity(0.6))
+                                        .foregroundStyle(.white)
+                                        .clipShape(Capsule())
+                                        Slider(value: $manualFocus, in: 0...100, step: 1)
+                                            .onChange(of: manualFocus) { _, v in
+                                                camera.setAutoFocusEnabled(false)
+                                                camera.applyRemoteControl(param: "focus", value: v)
+                                            }
+                                    }
                                 }
                                 // 1-tap camera scene presets (Filmic Pro style)
                                 HStack(spacing: 6) {
