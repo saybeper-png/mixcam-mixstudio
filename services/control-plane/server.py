@@ -613,6 +613,58 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 slots_info[str(s)] = {"online": False, "age_ms": None}
         return JSONResponse({"slots": slots_info})
 
+    # Pluggable board-games registry (Chess 50 / Go 50 homogeneous events)
+    board_states: dict[str, dict[str, Any]] = {}
+
+    @app.post("/api/plugins/board/update")
+    async def plugin_board_update(request: Request) -> JSONResponse:
+        payload = await request.json()
+        board_id = str(payload.get("board_id", "")).strip()
+        game = str(payload.get("game", "chess")).lower()
+        if not board_id or game not in {"chess", "checkers", "go"}:
+            raise HTTPException(status_code=400, detail="INVALID_BOARD_UPDATE")
+        eval_cp = float(payload.get("eval_cp", 0.0) or 0.0)
+        prev = board_states.get(board_id)
+        prev_eval = float(prev.get("eval_cp", 0.0) or 0.0) if prev else eval_cp
+        delta_eval = abs(eval_cp - prev_eval)
+        clock_sec = float(payload.get("clock_sec", 999.0) or 999.0)
+        ko_fight = bool(payload.get("ko_fight", False))
+        auto_pgm = (delta_eval >= 250.0) or ko_fight or (clock_sec < 30.0)
+        entry: dict[str, Any] = {
+            "board_id": board_id,
+            "game": game,
+            "notation": str(payload.get("notation", ""))[:2048],
+            "eval_cp": eval_cp,
+            "delta_eval_cp": round(delta_eval, 1),
+            "winrate_pct": float(payload.get("winrate_pct", 50.0) or 50.0),
+            "clock_sec": clock_sec,
+            "ko_fight": ko_fight,
+            "auto_pgm_recommended": auto_pgm,
+            "updated_at": time.time(),
+        }
+        board_states[board_id] = entry
+        return JSONResponse({"ok": True, "board": entry, "total_boards": len(board_states)})
+
+    @app.get("/api/plugins/board/state")
+    async def plugin_board_state(game: str | None = Query(default=None)) -> JSONResponse:
+        items = list(board_states.values())
+        if game:
+            items = [b for b in items if b.get("game") == game.lower()]
+        items.sort(key=lambda b: (not bool(b.get("auto_pgm_recommended")), float(b.get("updated_at", 0.0)) * -1))
+        return JSONResponse({"count": len(items), "boards": items})
+
+    @app.get("/api/plugins/sports/profiles")
+    async def plugin_sports_profiles(category: str | None = Query(default=None)) -> JSONResponse:
+        profiles_path = Path(__file__).resolve().parents[2] / "plugins" / "sports" / "profiles.json"
+        if not profiles_path.exists():
+            return JSONResponse({"version": "1.0", "profiles": []})
+        data = json.loads(profiles_path.read_text(encoding="utf-8"))
+        profiles = list(data.get("profiles", []))
+        if category:
+            cat = category.lower().strip()
+            profiles = [p for p in profiles if str(p.get("category", "")).lower() == cat]
+        return JSONResponse({"version": data.get("version", "1.0"), "count": len(profiles), "profiles": profiles})
+
     @app.get("/api/audit")
     async def get_audit(
         request: Request,

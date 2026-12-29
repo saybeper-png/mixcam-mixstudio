@@ -380,6 +380,15 @@ class MainActivity : ComponentActivity() {
                         autoFocusEnabled = true
                         aeAfLocked = false
                     },
+                    onManualExposure = { iso, shutter ->
+                        captureService?.setManualExposure(iso, shutter)
+                    },
+                    onManualWb = { kelvin ->
+                        captureService?.setManualWbKelvin(kelvin)
+                    },
+                    onResetAutoExposure = {
+                        captureService?.resetAutoExposureAndWb()
+                    },
                     onCapturePreviewThumb = { callback ->
                         val surf = previewSurface
                         if (surf != null && surf.isValid) {
@@ -586,6 +595,9 @@ private fun MixCamScreen(
     autoFocusEnabled: Boolean,
     onToggleAutoFocus: () -> Unit,
     onTapToFocus: (Float, Float) -> Unit,
+    onManualExposure: (Int, Int) -> Unit,
+    onManualWb: (Int) -> Unit,
+    onResetAutoExposure: () -> Unit,
     onCapturePreviewThumb: ((ByteArray) -> Unit) -> Unit,
     onStoreHostFrame: (Int, ByteArray) -> Unit,
     chatMessages: List<String>,
@@ -660,7 +672,23 @@ private fun MixCamScreen(
     var recElapsedSec by remember { mutableStateOf(0) }
     var lastSavedText by remember { mutableStateOf<String?>(null) }
     var focusPoint by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    var thermalWarn by remember { mutableStateOf(false) }
+    var showPerfGraph by remember { mutableStateOf(false) }
+    var cpuHistory by remember { mutableStateOf(listOf<Int>()) }
+    var tempHistory by remember { mutableStateOf(listOf<Double>()) }
+    var goalFlash by remember { mutableStateOf(false) }
+    var showManualWheel by remember { mutableStateOf(false) }
+    var manualIso by remember { mutableStateOf(400) }
+    var manualShutter by remember { mutableStateOf(120) }
+    var manualWb by remember { mutableStateOf(4800) }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    LaunchedEffect(goalFlash) {
+        if (goalFlash) {
+            kotlinx.coroutines.delay(450)
+            goalFlash = false
+        }
+    }
 
     LaunchedEffect(focusPoint) {
         if (focusPoint != null) {
@@ -691,6 +719,16 @@ private fun MixCamScreen(
                 val tempTenths = batIntent?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 350) ?: 350
                 deviceTempC = tempTenths / 10.0
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching {
+                    val pm = context.getSystemService(android.os.PowerManager::class.java)
+                    thermalWarn = (pm?.currentThermalStatus ?: 0) >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+                }
+            } else {
+                thermalWarn = deviceTempC >= 43.0
+            }
+            cpuHistory = (cpuHistory + appCpuPct).takeLast(15)
+            tempHistory = (tempHistory + deviceTempC).takeLast(15)
         }
     }
 
@@ -1058,15 +1096,16 @@ private fun MixCamScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${deviceTempC.toInt()}°C",
+                            text = if (thermalWarn) "🔥${deviceTempC.toInt()}°C" else "${deviceTempC.toInt()}°C",
                             color = when {
-                                deviceTempC >= 44.0 -> Color.Red
+                                thermalWarn || deviceTempC >= 44.0 -> Color.Red
                                 deviceTempC >= 40.0 -> Color.Yellow
                                 else -> Color.White.copy(alpha = 0.9f)
                             },
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                            maxLines = 1,
+                            modifier = Modifier.clickable { showPerfGraph = !showPerfGraph }
                         )
                         Text(
                             text = "CPU $appCpuPct%",
@@ -1077,7 +1116,8 @@ private fun MixCamScreen(
                             },
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                            maxLines = 1,
+                            modifier = Modifier.clickable { showPerfGraph = !showPerfGraph }
                         )
                         // Live Microphone VU-bar with Peak Hold marker
                         Box(
@@ -1578,6 +1618,7 @@ private fun MixCamScreen(
                                                 .put("tag", "GOAL")
                                         )
                                         lastSavedText = "ГОЛ + повтор 12с отправлен"
+                                        goalFlash = true
                                     },
                                     contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
                                     modifier = Modifier.weight(1.0f).height(36.dp),
@@ -1743,6 +1784,114 @@ private fun MixCamScreen(
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1
                                 )
+                            }
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    showManualWheel = !showManualWheel
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(horizontal = 3.dp).height(26.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (showManualWheel) Color(0xFFFACC15) else Color(0x99000000)
+                                )
+                            ) {
+                                Text(
+                                    "ISO",
+                                    color = if (showManualWheel) Color.Black else Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    // Collapsible Manual Exposure & WB Panel (Blackmagic Camera parity on Android)
+                    if (showManualWheel && appMode != "console") {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = if (isLandscape) 78.dp else 4.dp)
+                                .background(Color(0xD90B1020), RoundedCornerShape(12.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    "ISO $manualIso · 1/$manualShutter · ${manualWb}K",
+                                    color = Color(0xFFFACC15),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                listOf(100, 200, 400, 800, 1600).forEach { iso ->
+                                    Button(
+                                        onClick = {
+                                            manualIso = iso
+                                            onManualExposure(iso, manualShutter)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 5.dp, vertical = 1.dp),
+                                        modifier = Modifier.height(22.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (manualIso == iso) Color(0xFFFACC15) else Color(0xFF1F2937)
+                                        )
+                                    ) {
+                                        Text("$iso", color = if (manualIso == iso) Color.Black else Color.White, fontSize = 9.sp, maxLines = 1)
+                                    }
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                listOf(60, 120, 250, 500).forEach { sh ->
+                                    Button(
+                                        onClick = {
+                                            manualShutter = sh
+                                            onManualExposure(manualIso, sh)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 1.dp),
+                                        modifier = Modifier.height(22.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (manualShutter == sh) Color(0xFF38BDF8) else Color(0xFF1F2937)
+                                        )
+                                    ) {
+                                        Text("1/$sh", color = if (manualShutter == sh) Color.Black else Color.White, fontSize = 9.sp, maxLines = 1)
+                                    }
+                                }
+                                Spacer(modifier = Modifier.weight(1f))
+                                listOf("Зал+" to Triple(200, 120, 4200), "Зал-" to Triple(800, 120, 3800), "Ул." to Triple(100, 250, 5600)).forEach { (lbl, p) ->
+                                    Button(
+                                        onClick = {
+                                            manualIso = p.first; manualShutter = p.second; manualWb = p.third
+                                            onManualExposure(p.first, p.second)
+                                            onManualWb(p.third)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 1.dp),
+                                        modifier = Modifier.height(22.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155))
+                                    ) {
+                                        Text(lbl, color = Color.White, fontSize = 9.sp, maxLines = 1)
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        onResetAutoExposure()
+                                        lastSavedText = "Экспозиция и ББ: АВТО"
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 1.dp),
+                                    modifier = Modifier.height(22.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D))
+                                ) {
+                                    Text("AUTO", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -2055,6 +2204,7 @@ private fun MixCamScreen(
                                         .put("tag", "GOAL")
                                 )
                                 lastSavedText = "ГОЛ + повтор 12с"
+                                goalFlash = true
                             },
                             contentPadding = PaddingValues(2.dp),
                             modifier = Modifier.fillMaxWidth().height(50.dp),
@@ -2066,6 +2216,72 @@ private fun MixCamScreen(
                     }
                 }
             }
+        }
+
+        // Compact Larix-style telemetry sparkline popup (tap °C or CPU % in top bar)
+        if (showPerfGraph && !isOledLock && !hudHidden) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 46.dp)
+                    .background(Color(0xCC0B1020), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("CPU $appCpuPct%", color = Color(0xFF38BDF8), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        modifier = Modifier.height(24.dp)
+                    ) {
+                        cpuHistory.forEach { v ->
+                            val barH = ((v / 100f) * 24f).coerceIn(3f, 24f)
+                            Box(
+                                modifier = Modifier
+                                    .width(5.dp)
+                                    .height(barH.dp)
+                                    .background(if (v >= 85) Color.Red else Color(0xFF38BDF8), RoundedCornerShape(1.5.dp))
+                            )
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        if (thermalWarn) "TEMP ${deviceTempC.toInt()}°C !" else "TEMP ${deviceTempC.toInt()}°C",
+                        color = if (thermalWarn || deviceTempC >= 43.0) Color.Red else Color(0xFF4ADE80),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        modifier = Modifier.height(24.dp)
+                    ) {
+                        tempHistory.forEach { t ->
+                            val barH = (((t - 25.0) / 25.0).toFloat() * 24f).coerceIn(3f, 24f)
+                            Box(
+                                modifier = Modifier
+                                    .width(5.dp)
+                                    .height(barH.dp)
+                                    .background(
+                                        if (t >= 43.0) Color.Red else if (t >= 39.0) Color.Yellow else Color(0xFF4ADE80),
+                                        RoundedCornerShape(1.5.dp)
+                                    )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (goalFlash) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(6.dp, Color(0xF09333EA), RoundedCornerShape(14.dp))
+            )
         }
 
         if (showQrScannerDialog) {

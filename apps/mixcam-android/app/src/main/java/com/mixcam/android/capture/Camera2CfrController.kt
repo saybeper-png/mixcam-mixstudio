@@ -11,6 +11,7 @@ import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.MeteringRectangle
+import android.hardware.camera2.params.RggbChannelVector
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Range
@@ -57,6 +58,21 @@ class Camera2CfrController(private val context: Context) {
 
     @Volatile
     private var remoteEvSteps: Int = 0
+
+    @Volatile
+    private var manualExposureEnabled: Boolean = false
+
+    @Volatile
+    private var manualIso: Int = 400
+
+    @Volatile
+    private var manualShutterDenom: Int = 120
+
+    @Volatile
+    private var manualWbEnabled: Boolean = false
+
+    @Volatile
+    private var manualWbKelvin: Int = 4800
 
     private val frameCountWindow = AtomicInteger(0)
     private val droppedFramesWindow = AtomicInteger(0)
@@ -237,10 +253,41 @@ class Camera2CfrController(private val context: Context) {
                 applyRepeatingRequest()
             }
             "ev" -> {
+                manualExposureEnabled = false
                 remoteEvSteps = (value * 3.0).toInt().coerceIn(-12, 12)
                 applyRepeatingRequest()
             }
+            "wb" -> {
+                setManualWbKelvin(value.toInt())
+            }
         }
+    }
+
+    fun setManualExposure(iso: Int, shutterDenom: Int) {
+        manualExposureEnabled = true
+        manualIso = iso.coerceIn(50, 3200)
+        manualShutterDenom = shutterDenom.coerceIn(30, 1000)
+        applyRepeatingRequest()
+    }
+
+    fun setManualWbKelvin(kelvin: Int) {
+        manualWbEnabled = true
+        manualWbKelvin = kelvin.coerceIn(2800, 7500)
+        applyRepeatingRequest()
+    }
+
+    fun resetAutoExposureAndWb() {
+        manualExposureEnabled = false
+        manualWbEnabled = false
+        applyRepeatingRequest()
+    }
+
+    private fun kelvinToRggb(kelvin: Int): RggbChannelVector {
+        // Simple broadcast-safe RGB white balance gain curve (centered around 5200K)
+        val t = (kelvin.coerceIn(2800, 7500) - 5200f) / 2300f
+        val rGain = (1.0f + t * 0.38f).coerceIn(0.6f, 2.2f)
+        val bGain = (1.0f - t * 0.38f).coerceIn(0.6f, 2.2f)
+        return RggbChannelVector(rGain, 1.0f, 1.0f, bGain)
     }
 
     private fun applyRepeatingRequest() {
@@ -252,7 +299,21 @@ class Camera2CfrController(private val context: Context) {
                 set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, lockedRange)
                 set(CaptureRequest.CONTROL_AE_LOCK, isAeAfLocked)
                 set(CaptureRequest.CONTROL_AWB_LOCK, isAeAfLocked)
-                set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, remoteEvSteps)
+                if (manualExposureEnabled) {
+                    set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                    set(CaptureRequest.SENSOR_SENSITIVITY, manualIso)
+                    set(CaptureRequest.SENSOR_EXPOSURE_TIME, 1_000_000_000L / manualShutterDenom.toLong())
+                } else {
+                    set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                    set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, remoteEvSteps)
+                }
+                if (manualWbEnabled) {
+                    set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_OFF)
+                    set(CaptureRequest.COLOR_CORRECTION_MODE, CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
+                    set(CaptureRequest.COLOR_CORRECTION_GAINS, kelvinToRggb(manualWbKelvin))
+                } else {
+                    set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+                }
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                     set(CaptureRequest.CONTROL_ZOOM_RATIO, remoteZoomRatio)
                 }

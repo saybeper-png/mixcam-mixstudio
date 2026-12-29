@@ -1,0 +1,98 @@
+{
+  "version": "1.0",
+  "profiles": [
+    {
+      "id": "futsal",
+      "name": "Футзал",
+      "category": "sport",
+      "score_buttons": ["+1", "-1"],
+      "periods": 2,
+      "period_label": "Тайм",
+      "clock_mode": "countdown_20m",
+      "special": ["fouls_limit_5", "yellow_red_cards", "timeout_1"],
+      "hero_replay": { "label": "ГОЛ+12с", "window_sec": 12, "tag": "GOAL" }
+    },
+    {
+      "id": "football",
+      "name": "Футбол",
+      "category": "sport",
+      "score_buttons": ["+1", "-1"],
+      "periods": 2,
+      "period_label": "Тайм",
+      "clock_mode": "countup_45m",
+      "special": ["added_time", "yellow_red_cards", "penalty", "subs"],
+      "hero_replay": { "label": "ГОЛ+12с", "window_sec": 12, "tag": "GOAL" }
+    },
+    {
+      "id": "basketball",
+      "name": "Баскетбол",
+      "category": "sport",
+      "score_buttons": ["+1", "+2", "+3", "-1"],
+      "periods": 4,
+      "period_label": "Четверть",
+      "clock_mode": "countdown_10m",
+      "special": ["shot_clock_24s", "team_fouls", "timeouts"],
+      "hero_replay": { "label": "ДАНК+10с", "window_sec": 10, "tag": "HIGHLIGHT" }
+    },
+    {
+      "id": "volleyball",
+      "name": "Волейбол",
+      "category": "sport",
+      "score_buttons": ["+1", "-1"],
+      "periods": 5,
+      "period_label": "Сет",
+      "clock_mode": "sets_25_15",
+      "special": ["serve_indicator", "timeouts_2", "substitutions"],
+      "hero_replay": { "label": "РОЗЫГРЫШ+10с", "window_sec": 10, "tag": "RALLY" }
+    },
+    {
+      "id": "table_tennis",
+      "name": "Настольный теннис",
+      "category": "sport",
+      "score_buttons": ["+1", "-1"],
+      "periods": 5,
+      "period_label": "Партия",
+      "clock_mode": "sets_11",
+      "special": ["serve_every_2", "timeout_1", "edge_let"],
+      "hero_replay": { "label": "ОЧКО+8с", "window_sec": 8, "tag": "POINT" }
+    },
+    {
+      "id": "tennis",
+      "name": "Большой теннис",
+      "category": "sport",
+      "score_buttons": ["0/15/30/40/AD", "-1"],
+      "periods": 3,
+      "period_label": "Сет",
+      "clock_mode": "tennis_games_tiebreak",
+      "special": ["serve_indicator", "tiebreak_7", "break_point", "ace"],
+      "hero_replay": { "label": "ЭЙС+10с", "window_sec": 10, "tag": "ACE" }
+    },
+    {
+      "id": "chess",
+      "name": "Шахматы (до 50 досок)",
+      "category": "board",
+      "notation": "FEN/PGN",
+      "engine": "Stockfish",
+      "auto_pgm": ["|Δeval| >= 250 cp", "clock < 30s"],
+      "hero_replay": { "label": "ЗЕВОК+12с", "window_sec": 12, "tag": "BLUNDER" }
+    },
+    {
+      "id": "checkers",
+      "name": "Шашки (до 50 досок)",
+      "category": "board",
+      "notation": "PDN (8×8 / 10×10)",
+      "engine": "KingsRow / Scan",
+      "auto_pgm": ["|Δeval| >= 250 cp", "multi_capture", "clock < 30s"],
+      "hero_replay": { "label": "УДАР+10с", "window_sec": 10, "tag": "CAPTURE" }
+    },
+    {
+      "id": "go",
+      "name": "Игра Го 19×19 (до 50 досок)",
+      "category": "board",
+      "notation": "SGF",
+      "engine": "KataGo",
+      "auto_pgm": ["ko_fight == true", "winrate_swing >= 15%", "clock < 30s"],
+      "hero_replay": { "label": "КО+12с", "window_sec": 12, "tag": "KO_FIGHT" }
+    }
+  ]
+}

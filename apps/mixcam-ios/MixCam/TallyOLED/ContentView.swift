@@ -179,6 +179,13 @@ struct ContentView: View {
     @State private var manualShutter: Int32 = 120
     @State private var showChatOverlay = false
     @State private var showZebraGuides = false
+    @State private var showHistogram = false
+    @State private var showArcControls = false
+    @State private var lumaBins: [Double] = Array(repeating: 0.0, count: 20)
+    @State private var showNetGraph = false
+    @State private var bitrateHistory: [Double] = []
+    @State private var rttHistory: [Double] = []
+    @State private var goalFlash = false
     @State private var showAiFraming = false
     @State private var aiFrameState = AutoFrameState(centerX: 0.5, centerY: 0.5, targetZoom: 1.0, ballSpeed: 0.0, modeLabel: "ШИРОКИЙ")
     private let aiController = AutoFramingController()
@@ -268,6 +275,67 @@ struct ContentView: View {
                             .padding(.vertical, 2)
                             .background(.black.opacity(0.6), in: Capsule())
                             .allowsHitTesting(false)
+                    }
+
+                    // Compact Larix-style Network Sparkline Card (tap Mbps / RTT in telemetry bar)
+                    if showNetGraph {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(String(format: "BITRATE %.1f Mbps", camera.currentBitrateMbps))
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.cyan)
+                                HStack(alignment: .bottom, spacing: 2) {
+                                    ForEach(Array(bitrateHistory.suffix(15).enumerated()), id: \.offset) { _, val in
+                                        RoundedRectangle(cornerRadius: 1.5)
+                                            .fill(Color.cyan.opacity(0.85))
+                                            .frame(width: 5, height: max(3, min(26, CGFloat(val / 10.0) * 26)))
+                                    }
+                                }
+                                .frame(height: 26, alignment: .bottom)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("RTT \(Int(ws.measuredRttMs)) ms · \(camera.thermalLabel)")
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(ws.measuredRttMs > 100 ? .red : .green)
+                                HStack(alignment: .bottom, spacing: 2) {
+                                    ForEach(Array(rttHistory.suffix(15).enumerated()), id: \.offset) { _, val in
+                                        RoundedRectangle(cornerRadius: 1.5)
+                                            .fill(val > 100 ? Color.red : (val > 40 ? Color.yellow : Color.green))
+                                            .frame(width: 5, height: max(3, min(26, CGFloat(val / 150.0) * 26)))
+                                    }
+                                }
+                                .frame(height: 26, alignment: .bottom)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.2), lineWidth: 1))
+                    }
+
+                    // Compact Blackmagic-style Live Luminance Histogram (toggle via HIST pill)
+                    if showHistogram {
+                        HStack {
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("HIST")
+                                    .font(.system(size: 8, weight: .black, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.8))
+                                HStack(alignment: .bottom, spacing: 1.5) {
+                                    ForEach(Array(lumaBins.enumerated()), id: \.offset) { idx, val in
+                                        RoundedRectangle(cornerRadius: 1)
+                                            .fill(idx >= 18 ? Color.yellow : (idx <= 1 ? Color.cyan : Color.white.opacity(0.88)))
+                                            .frame(width: 3.5, height: max(2, CGFloat(val) * 30))
+                                    }
+                                }
+                                .frame(height: 30, alignment: .bottom)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .padding(.trailing, verticalSizeClass == .compact ? 82 : 12)
+                        }
+                        .allowsHitTesting(false)
                     }
 
                     if showAiFraming {
@@ -485,13 +553,34 @@ struct ContentView: View {
                                 .foregroundStyle(camera.batteryPercent <= 20 ? .red : .white)
                         }
                         if camera.isStreaming {
-                            Text(String(format: "%.1fM", camera.currentBitrateMbps))
-                                .foregroundStyle(.cyan)
+                            Button {
+                                Haptics.tap()
+                                withAnimation(.easeOut(duration: 0.2)) { showNetGraph.toggle() }
+                            } label: {
+                                Text(String(format: "%.1fM", camera.currentBitrateMbps))
+                                    .foregroundStyle(.cyan)
+                                    .underline(showNetGraph)
+                            }
+                            .buttonStyle(.plain)
                         }
                         if ws.isConnected && ws.measuredRttMs > 0 {
                             let rtt = Int(ws.measuredRttMs)
-                            Text("\(rtt)ms")
-                                .foregroundStyle(rtt < 40 ? .green : (rtt < 100 ? .yellow : .red))
+                            Button {
+                                Haptics.tap()
+                                withAnimation(.easeOut(duration: 0.2)) { showNetGraph.toggle() }
+                            } label: {
+                                Text("\(rtt)ms")
+                                    .foregroundStyle(rtt < 40 ? .green : (rtt < 100 ? .yellow : .red))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if camera.thermalAutoThrottled {
+                            Text("🔥30p")
+                                .font(.system(size: 9.5, weight: .black))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.9), in: Capsule())
+                                .foregroundStyle(.black)
                         }
                         // Live Microphone VU-bar with Peak Hold marker
                         ZStack(alignment: .leading) {
@@ -524,6 +613,25 @@ struct ContentView: View {
                             .background(Color.black.opacity(0.6), in: Capsule())
                         }
                         Spacer(minLength: 4)
+                        if liveKit.isConnected {
+                            Button {
+                                Haptics.tap()
+                                Task {
+                                    await liveKit.setMicEnabled(!liveKit.isMicEnabled)
+                                    intercomStatusText = liveKit.isMicEnabled ? "Интерком: микрофон ВКЛ" : "Интерком: микрофон MUTE"
+                                    try? await Task.sleep(for: .seconds(2))
+                                    intercomStatusText = nil
+                                }
+                            } label: {
+                                Text(liveKit.isMicEnabled ? "ON AIR" : "MUTE")
+                                    .font(.system(size: 8.5, weight: .black))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(liveKit.isMicEnabled ? Color.green : Color.orange.opacity(0.9), in: Capsule())
+                                    .foregroundStyle(.black)
+                            }
+                            .buttonStyle(.plain)
+                        }
                         Button {
                             Haptics.tap()
                             Task {
@@ -621,6 +729,67 @@ struct ContentView: View {
                             .padding(.vertical, 2)
                             .background(.black.opacity(0.6), in: Capsule())
                             .allowsHitTesting(false)
+                    }
+
+                    // Compact Larix-style Network Sparkline Card (tap Mbps / RTT in telemetry bar)
+                    if showNetGraph {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(String(format: "BITRATE %.1f Mbps", camera.currentBitrateMbps))
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.cyan)
+                                HStack(alignment: .bottom, spacing: 2) {
+                                    ForEach(Array(bitrateHistory.suffix(15).enumerated()), id: \.offset) { _, val in
+                                        RoundedRectangle(cornerRadius: 1.5)
+                                            .fill(Color.cyan.opacity(0.85))
+                                            .frame(width: 5, height: max(3, min(26, CGFloat(val / 10.0) * 26)))
+                                    }
+                                }
+                                .frame(height: 26, alignment: .bottom)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("RTT \(Int(ws.measuredRttMs)) ms · \(camera.thermalLabel)")
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(ws.measuredRttMs > 100 ? .red : .green)
+                                HStack(alignment: .bottom, spacing: 2) {
+                                    ForEach(Array(rttHistory.suffix(15).enumerated()), id: \.offset) { _, val in
+                                        RoundedRectangle(cornerRadius: 1.5)
+                                            .fill(val > 100 ? Color.red : (val > 40 ? Color.yellow : Color.green))
+                                            .frame(width: 5, height: max(3, min(26, CGFloat(val / 150.0) * 26)))
+                                    }
+                                }
+                                .frame(height: 26, alignment: .bottom)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.2), lineWidth: 1))
+                    }
+
+                    // Compact Blackmagic-style Live Luminance Histogram (toggle via HIST pill)
+                    if showHistogram {
+                        HStack {
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("HIST")
+                                    .font(.system(size: 8, weight: .black, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.8))
+                                HStack(alignment: .bottom, spacing: 1.5) {
+                                    ForEach(Array(lumaBins.enumerated()), id: \.offset) { idx, val in
+                                        RoundedRectangle(cornerRadius: 1)
+                                            .fill(idx >= 18 ? Color.yellow : (idx <= 1 ? Color.cyan : Color.white.opacity(0.88)))
+                                            .frame(width: 3.5, height: max(2, CGFloat(val) * 30))
+                                    }
+                                }
+                                .frame(height: 30, alignment: .bottom)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .padding(.trailing, verticalSizeClass == .compact ? 82 : 12)
+                        }
+                        .allowsHitTesting(false)
                     }
 
                     if showAiFraming {
@@ -827,6 +996,11 @@ struct ContentView: View {
                                     }
                                     ProHudButton(icon: "bolt.circle.fill", title: "ГОЛ+12с", activeColor: .purple.opacity(0.88), compact: useCompactRows) {
                                         Haptics.heavy()
+                                        goalFlash = true
+                                        Task { @MainActor in
+                                            try? await Task.sleep(for: .milliseconds(450))
+                                            goalFlash = false
+                                        }
                                         let next = ws.homeScore + 1
                                         ws.homeScore = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
@@ -934,6 +1108,28 @@ struct ContentView: View {
                                     .frame(minWidth: 32, minHeight: 30)
                                     .background(showZebraGuides ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.ultraThinMaterial))
                                     .foregroundStyle(showZebraGuides ? .black : .white)
+                                    .clipShape(Capsule())
+                            }
+                            Button {
+                                Haptics.tap()
+                                withAnimation(.easeOut(duration: 0.2)) { showHistogram.toggle() }
+                            } label: {
+                                Text("HIST")
+                                    .font(.system(size: 8.5, weight: .black))
+                                    .frame(minWidth: 34, minHeight: 30)
+                                    .background(showHistogram ? AnyShapeStyle(Color.cyan) : AnyShapeStyle(.ultraThinMaterial))
+                                    .foregroundStyle(showHistogram ? .black : .white)
+                                    .clipShape(Capsule())
+                            }
+                            Button {
+                                Haptics.tap()
+                                withAnimation(.easeOut(duration: 0.2)) { showArcControls.toggle() }
+                            } label: {
+                                Text("ARC")
+                                    .font(.system(size: 8.5, weight: .black))
+                                    .frame(minWidth: 32, minHeight: 30)
+                                    .background(showArcControls ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.ultraThinMaterial))
+                                    .foregroundStyle(showArcControls ? .black : .white)
                                     .clipShape(Capsule())
                             }
                             if verticalSizeClass != .compact {
@@ -1364,6 +1560,11 @@ struct ContentView: View {
                                 )
                                 Button {
                                     Haptics.heavy()
+                                    goalFlash = true
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(450))
+                                        goalFlash = false
+                                    }
                                     let next = ws.homeScore + 1
                                     ws.homeScore = next
                                     ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
@@ -1419,9 +1620,84 @@ struct ContentView: View {
                 let scheme = wsClient.useTls ? "https" : "http"
                 let urlStr = "\(scheme)://\(wsClient.serverHost):\(wsClient.port)"
                 hub.uploadPreviewFrame(to: urlStr, slot: wsClient.slot, jpegData: jpeg)
+                let bins = computeLumaHistogram(jpegData: jpeg, binCount: 20)
+                if !bins.isEmpty {
+                    Task { @MainActor in
+                        lumaBins = bins
+                    }
+                }
+            }
+            Task { @MainActor in
+                while !Task.isCancelled {
+                    bitrateHistory.append(camera.currentBitrateMbps)
+                    if bitrateHistory.count > 20 { bitrateHistory.removeFirst() }
+                    rttHistory.append(max(0, ws.measuredRttMs))
+                    if rttHistory.count > 20 { rttHistory.removeFirst() }
+                    try? await Task.sleep(for: .seconds(1))
+                }
             }
             if !ws.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !ws.isConnected {
                 ws.connect()
+            }
+        }
+        .overlay {
+            if showArcControls && !hudHidden {
+                HStack {
+                    // Left FiLMiC-style vertical EV arc strip
+                    VStack(spacing: 4) {
+                        Text(String(format: "EV %+.1f", manualEv))
+                            .font(.system(size: 8.5, weight: .black, design: .monospaced))
+                            .foregroundStyle(.yellow)
+                        Slider(value: $manualEv, in: -2.0...2.0, step: 0.1)
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: 110, height: 24)
+                            .onChange(of: manualEv) { _, v in
+                                camera.applyRemoteControl(param: "ev", value: v)
+                            }
+                    }
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 4)
+                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.leading, verticalSizeClass == .compact ? 74 : 10)
+
+                    Spacer()
+
+                    // Right FiLMiC-style vertical Focus arc strip
+                    VStack(spacing: 4) {
+                        Text("F \(Int(manualFocus))%")
+                            .font(.system(size: 8.5, weight: .black, design: .monospaced))
+                            .foregroundStyle(.cyan)
+                        Slider(value: $manualFocus, in: 0...100, step: 1)
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: 110, height: 24)
+                            .onChange(of: manualFocus) { _, v in
+                                camera.setAutoFocusEnabled(false)
+                                camera.applyRemoteControl(param: "focus", value: v)
+                            }
+                    }
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 4)
+                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.trailing, verticalSizeClass == .compact ? 80 : 10)
+                }
+            }
+        }
+        .overlay {
+            if goalFlash {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Color.purple.opacity(0.95), lineWidth: 8)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+        }
+        .onChange(of: camera.thermalAutoThrottled) { _, throttled in
+            if throttled {
+                Haptics.heavy()
+                hudToastText = "Перегрев: авто-сброс 60p → 30p (fMP4 пишется)"
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(4))
+                    hudToastText = nil
+                }
             }
         }
         .onDisappear {
@@ -1687,4 +1963,38 @@ struct ContentView: View {
             }
         }.resume()
     }
+}
+
+private func computeLumaHistogram(jpegData: Data, binCount: Int) -> [Double] {
+    guard binCount > 0,
+          let uiImage = UIImage(data: jpegData),
+          let cgImage = uiImage.cgImage else { return [] }
+    let w = min(64, max(8, cgImage.width / 4))
+    let h = min(36, max(8, cgImage.height / 4))
+    var raw = [UInt8](repeating: 0, count: w * h * 4)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+        data: &raw,
+        width: w,
+        height: h,
+        bitsPerComponent: 8,
+        bytesPerRow: w * 4,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else { return [] }
+    ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+    var bins = [Double](repeating: 0.0, count: binCount)
+    var i = 0
+    while i < raw.count {
+        let r = Double(raw[i])
+        let g = Double(raw[i + 1])
+        let b = Double(raw[i + 2])
+        let luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+        let idx = min(binCount - 1, max(0, Int(luma * Double(binCount))))
+        bins[idx] += 1.0
+        i += 4
+    }
+    let peak = bins.max() ?? 1.0
+    if peak <= 0 { return bins }
+    return bins.map { $0 / peak }
 }

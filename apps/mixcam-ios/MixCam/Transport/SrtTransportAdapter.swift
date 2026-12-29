@@ -11,6 +11,8 @@ public struct SrtStatsSnapshot: Sendable {
     public let sentPackets: Int64
     public let droppedChunks: Int
     public let endpointDescription: String
+    public let networkPathLabel: String
+    public let handoffReconnects: Int
 }
 
 /// Transport adapter conforming to `ITransport` for SRT ingest into MediaMTX (:8890/udp).
@@ -25,6 +27,10 @@ public actor SrtTransportAdapter: ITransport {
     private var attempt = 0
     private var muxer = MpegTsMuxer(isHevc: false)
     private var udpConnection: NWConnection?
+    private var pathMonitor: NWPathMonitor?
+    private var activePathLabel: String = "LAN"
+    private var lastInterfaceSignature: String = ""
+    public private(set) var handoffReconnects: Int = 0
     public private(set) var droppedChunks: Int = 0
     public private(set) var sentBytes: Int64 = 0
     public private(set) var sentPackets: Int64 = 0
@@ -59,6 +65,50 @@ public actor SrtTransportAdapter: ITransport {
         }
         connected = true
         attempt = 0
+        startPathMonitor()
+    }
+
+    private func startPathMonitor() {
+        pathMonitor?.cancel()
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            let label: String
+            if path.usesInterfaceType(.wifi) { label = "Wi-Fi" }
+            else if path.usesInterfaceType(.cellular) { label = "5G/LTE" }
+            else if path.usesInterfaceType(.wiredEthernet) { label = "LAN" }
+            else { label = path.status == .satisfied ? "NET" : "OFFLINE" }
+            let sig = "\(label):\(path.status == .satisfied)"
+            Task { await self.handlePathChange(label: label, signature: sig, satisfied: path.status == .satisfied) }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.mixcam.path.monitor"))
+        pathMonitor = monitor
+    }
+
+    private func handlePathChange(label: String, signature: String, satisfied: Bool) {
+        activePathLabel = label
+        guard connected, satisfied, let url = endpoint else {
+            lastInterfaceSignature = signature
+            return
+        }
+        if !lastInterfaceSignature.isEmpty && lastInterfaceSignature != signature {
+            handoffReconnects += 1
+            udpConnection?.cancel()
+            if let host = url.host, !host.isEmpty, let nwPort = NWEndpoint.Port(rawValue: UInt16(url.port ?? 8890)) {
+                let udp = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .udp)
+                udp.start(queue: DispatchQueue(label: "com.mixcam.udp.ts", qos: .userInitiated))
+                udpConnection = udp
+            }
+            #if canImport(SRTHaishinKit)
+            Task {
+                await srtConnection?.close()
+                let conn = SRTConnection()
+                try? await conn.connect(url)
+                srtConnection = conn
+            }
+            #endif
+        }
+        lastInterfaceSignature = signature
     }
 
     public func sendVideoChunk(_ chunk: EncodedVideoChunk) async throws {
@@ -92,11 +142,15 @@ public actor SrtTransportAdapter: ITransport {
             sentBytes: sentBytes,
             sentPackets: sentPackets,
             droppedChunks: droppedChunks,
-            endpointDescription: endpoint?.absoluteString ?? ""
+            endpointDescription: endpoint?.absoluteString ?? "",
+            networkPathLabel: activePathLabel,
+            handoffReconnects: handoffReconnects
         )
     }
 
     public func disconnect() async {
+        pathMonitor?.cancel()
+        pathMonitor = nil
         udpConnection?.cancel()
         udpConnection = nil
         #if canImport(SRTHaishinKit)

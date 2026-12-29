@@ -186,6 +186,7 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var batteryPercent: Double = 100.0
     @Published var thermalLabel: String = "Норма"
     @Published var thermalWireState: String = "nominal"
+    @Published var thermalAutoThrottled: Bool = false
     @Published var estimatedTempC: Double = 34.0
     @Published var cpuUsagePercent: Double = 0.0
     @Published var scopeOverlayImage: UIImage?
@@ -798,6 +799,7 @@ final class CameraManager: NSObject, ObservableObject {
             thermalLabel = "Норма"
             thermalWireState = "nominal"
             estimatedTempC = 34.0
+            thermalAutoThrottled = false
         case .fair:
             thermalLabel = "Тёплый"
             thermalWireState = "fair"
@@ -806,10 +808,20 @@ final class CameraManager: NSObject, ObservableObject {
             thermalLabel = "Нагрев"
             thermalWireState = "serious"
             estimatedTempC = 42.0
+            if targetFPS > 30 && !thermalAutoThrottled {
+                thermalAutoThrottled = true
+                targetFPS = 30
+                requestAndStart(fps: 30)
+            }
         case .critical:
             thermalLabel = "Критично"
             thermalWireState = "critical"
             estimatedTempC = 46.0
+            if targetFPS > 30 && !thermalAutoThrottled {
+                thermalAutoThrottled = true
+                targetFPS = 30
+                requestAndStart(fps: 30)
+            }
         @unknown default:
             thermalLabel = "Неизв."
             thermalWireState = "unknown"

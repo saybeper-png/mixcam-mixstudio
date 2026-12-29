@@ -139,6 +139,12 @@ class CameraCaptureService : Service() {
 
     fun focusAtPoint(normX: Float, normY: Float) = cameraController.focusAtPoint(normX, normY)
 
+    fun setManualExposure(iso: Int, shutterDenom: Int) = cameraController.setManualExposure(iso, shutterDenom)
+
+    fun setManualWbKelvin(kelvin: Int) = cameraController.setManualWbKelvin(kelvin)
+
+    fun resetAutoExposureAndWb() = cameraController.resetAutoExposureAndWb()
+
     fun toggleCameraFacing(): Boolean = cameraController.toggleCameraFacing()
 
     fun applyRemoteControl(param: String, value: Double) = cameraController.applyRemoteControl(param, value)
