@@ -14,6 +14,9 @@ struct InstantReplaySheet: View {
     @State private var windowSec: Double = 12.0
     @State private var playbackRate: Float = 1.0
     @State private var emptyMessage: String?
+    @State private var sourceAssetURL: URL?
+    @State private var exportedClipURL: URL?
+    @State private var exportStatus: String?
 
     var body: some View {
         NavigationStack {
@@ -54,6 +57,29 @@ struct InstantReplaySheet: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.green)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button {
+                            exportHighlightClip()
+                        } label: {
+                            Label("Клип \(Int(windowSec))с", systemImage: "scissors")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.purple)
+
+                        if let exportedClipURL {
+                            ShareLink(item: exportedClipURL) {
+                                Label("Отправить", systemImage: "square.and.arrow.up")
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+
+                    if let exportStatus {
+                        Text(exportStatus)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
                 } else {
                     Spacer()
@@ -123,6 +149,7 @@ struct InstantReplaySheet: View {
             return
         }
         fileName = found.url.lastPathComponent
+        sourceAssetURL = found.url
         let asset = AVURLAsset(url: found.url)
         let p = AVPlayer(url: found.url)
         player = p
@@ -147,6 +174,40 @@ struct InstantReplaySheet: View {
         player.seek(to: CMTime(seconds: start, preferredTimescale: 600)) { _ in
             DispatchQueue.main.async {
                 player.playImmediately(atRate: playbackRate)
+            }
+        }
+    }
+
+    private func exportHighlightClip() {
+        guard let src = sourceAssetURL else { return }
+        exportStatus = "Нарезка клипа \(Int(windowSec))с…"
+        let asset = AVURLAsset(url: src)
+        let startSec = max(0, totalDuration - windowSec)
+        let durSec = max(0.5, totalDuration - startSec)
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let outDir = docs.appendingPathComponent("recordings/clips", isDirectory: true)
+        try? fm.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let stamp = Int(Date().timeIntervalSince1970)
+        let outUrl = outDir.appendingPathComponent("clip_\(Int(windowSec))s_\(stamp).mp4")
+        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
+            exportStatus = "Ошибка: не удалось создать экспортёр"
+            return
+        }
+        exporter.outputURL = outUrl
+        exporter.outputFileType = .mp4
+        exporter.timeRange = CMTimeRange(
+            start: CMTime(seconds: startSec, preferredTimescale: 600),
+            duration: CMTime(seconds: durSec, preferredTimescale: 600)
+        )
+        exporter.exportAsynchronously {
+            DispatchQueue.main.async {
+                if exporter.status == .completed {
+                    exportedClipURL = outUrl
+                    exportStatus = "Готово: \(outUrl.lastPathComponent)"
+                } else {
+                    exportStatus = "Ошибка экспорта: \(exporter.error?.localizedDescription ?? "неизвестно")"
+                }
             }
         }
     }

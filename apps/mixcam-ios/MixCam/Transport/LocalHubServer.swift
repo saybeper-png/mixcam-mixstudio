@@ -2,6 +2,9 @@ import Foundation
 import Network
 import UIKit
 import Darwin
+#if canImport(HaishinKit)
+import HaishinKit
+#endif
 
 /// Embedded standalone video/switcher hub so an iPhone or iPad can act as
 /// the central MixStudio host over Wi-Fi without any PC or Docker server.
@@ -30,6 +33,9 @@ final class LocalHubServer: ObservableObject {
     private var listener: NWListener?
     private var outgestConn: NWConnection?
     private var outgestUrlString: String = ""
+    #if canImport(HaishinKit)
+    private var rtmpConnection: RTMPConnection?
+    #endif
     private var frameStore: [Int: (data: Data, ts: TimeInterval)] = [:]
     private let storeLock = NSLock()
     private var pollTimer: Timer?
@@ -127,6 +133,22 @@ final class LocalHubServer: ObservableObject {
             }
         }
         outgestUrlString = trimmed
+        let scheme = url.scheme?.lowercased() ?? ""
+        #if canImport(HaishinKit)
+        if scheme == "rtmp" || scheme == "rtmps" {
+            let conn = RTMPConnection()
+            rtmpConnection = conn
+            Task {
+                _ = try? await conn.connect(trimmed)
+                await MainActor.run {
+                    self.pgmOutgestActive = true
+                    self.pgmOutgestTarget = label
+                    self.statusText = "RTMP → \(label)"
+                }
+            }
+            return
+        }
+        #endif
         outgestConn = conn
         conn.start(queue: queue)
         DispatchQueue.main.async {
@@ -137,6 +159,12 @@ final class LocalHubServer: ObservableObject {
     }
 
     func stopPgmOutgest() {
+        #if canImport(HaishinKit)
+        if let rc = rtmpConnection {
+            Task { await rc.close() }
+            rtmpConnection = nil
+        }
+        #endif
         outgestConn?.cancel()
         outgestConn = nil
         DispatchQueue.main.async {

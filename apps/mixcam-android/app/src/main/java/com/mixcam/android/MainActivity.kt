@@ -77,6 +77,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -679,6 +680,7 @@ private fun MixCamScreen(
     var showMiniConsole by remember { mutableStateOf(appMode != "camera") }
     var hudHidden by remember { mutableStateOf(false) }
     var showRecordingsDialog by remember { mutableStateOf(false) }
+    var showInstantReplayDialog by remember { mutableStateOf(false) }
     var showQrScannerDialog by remember { mutableStateOf(false) }
     var showSettingsFields by remember { mutableStateOf(false) }
     var showChatOverlay by remember { mutableStateOf(false) }
@@ -703,7 +705,13 @@ private fun MixCamScreen(
     var manualIso by remember { mutableStateOf(400) }
     var manualShutter by remember { mutableStateOf(120) }
     var manualWb by remember { mutableStateOf(4800) }
-    var activePluginId by remember { mutableStateOf("futsal") }
+    val prefs = remember { context.getSharedPreferences("mixcam_prefs", Context.MODE_PRIVATE) }
+    var activePluginId by remember { mutableStateOf(prefs.getString("active_plugin_id", "futsal") ?: "futsal") }
+    var simpleOperatorMode by remember { mutableStateOf(prefs.getBoolean("simple_operator_mode", false)) }
+    var showVirtualCams by remember { mutableStateOf(false) }
+    var activeVirtualCam by remember { mutableStateOf("wide") }
+    var liveKitMicOn by remember { mutableStateOf(true) }
+    var networkLabel by remember { mutableStateOf("NET") }
     val activePlugin = ALL_PLUGIN_PROFILES.firstOrNull { it.id == activePluginId } ?: ALL_PLUGIN_PROFILES[0]
     var shotClockSec by remember { mutableStateOf(24) }
     var shotClockRunning by remember { mutableStateOf(false) }
@@ -758,6 +766,37 @@ private fun MixCamScreen(
         if (goalFlash) {
             kotlinx.coroutines.delay(450)
             goalFlash = false
+        }
+    }
+
+    LaunchedEffect(lastSavedText) {
+        if (!lastSavedText.isNullOrBlank()) {
+            delay(1800L)
+            lastSavedText = null
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching {
+            val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+            var lastNetSig = ""
+            val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    val caps = cm?.getNetworkCapabilities(network)
+                    val label = when {
+                        caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
+                        caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "5G/LTE"
+                        else -> "NET"
+                    }
+                    networkLabel = label
+                    if (lastNetSig.isNotEmpty() && lastNetSig != label) {
+                        lastSavedText = "Сеть: $label (переподключение…)"
+                        if (wsConnected) onToggleWs()
+                    }
+                    lastNetSig = label
+                }
+            }
+            cm?.registerDefaultNetworkCallback(cb)
         }
     }
 
@@ -976,7 +1015,22 @@ private fun MixCamScreen(
                         })
                     }
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val s = when (activeVirtualCam) {
+                            "left", "right" -> 1.8f
+                            "center" -> 2.0f
+                            else -> 1.0f
+                        }
+                        scaleX = s
+                        scaleY = s
+                        translationX = when (activeVirtualCam) {
+                            "left" -> size.width * 0.22f
+                            "right" -> -size.width * 0.22f
+                            else -> 0f
+                        }
+                    }
             )
             focusPoint?.let { (nx, ny) ->
                 androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1220,6 +1274,28 @@ private fun MixCamScreen(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (liveKitClient.isConnected) {
+                            Text(
+                                text = if (liveKitMicOn) "ON AIR" else "MUTE",
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.Black,
+                                modifier = Modifier
+                                    .background(
+                                        if (liveKitMicOn) Color(0xFF22C55E) else Color(0xFFFB923C),
+                                        RoundedCornerShape(6.dp)
+                                    )
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        val next = !liveKitMicOn
+                                        liveKitMicOn = next
+                                        scope.launch {
+                                            intercomToast = liveKitClient.setMicEnabled(next)
+                                        }
+                                    }
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
                         Text(
                             text = "🎙",
                             fontSize = 14.sp,
@@ -1267,6 +1343,15 @@ private fun MixCamScreen(
                                 )
                                 .clickable { showChatOverlay = !showChatOverlay }
                                 .padding(horizontal = 3.dp, vertical = 2.dp)
+                        )
+                        Text(
+                            text = "↺",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFFC084FC),
+                            modifier = Modifier
+                                .clickable { showInstantReplayDialog = true }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
                         )
                         Text(
                             text = "📁",
@@ -1469,6 +1554,43 @@ private fun MixCamScreen(
                                 }
                             }
                             Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Button(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onQuickCommand(
+                                            "score.update",
+                                            org.json.JSONObject()
+                                                .put("home_score", 0)
+                                                .put("away_score", 0)
+                                                .put("home_fouls", 0)
+                                                .put("clock_running", false)
+                                                .put("shot_clock_sec", 24)
+                                        )
+                                        if (!pipelineRunning) onTogglePipeline()
+                                        if (!isOrientationLocked) onToggleOrientationLock()
+                                        lastSavedText = "Чистый старт: ${activePlugin.name} · 0:0 · REC · 🔒"
+                                        showSettingsFields = false
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier.weight(1f).height(30.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
+                                ) {
+                                    Text("Чистый старт (0:0 + REC + 🔒)", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                Text("Упрощ.", color = Color.LightGray, fontSize = 10.sp)
+                                Switch(
+                                    checked = simpleOperatorMode,
+                                    onCheckedChange = {
+                                        simpleOperatorMode = it
+                                        prefs.edit().putBoolean("simple_operator_mode", it).apply()
+                                    }
+                                )
+                            }
+                            Row(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1480,6 +1602,7 @@ private fun MixCamScreen(
                                         onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             activePluginId = p.id
+                                            prefs.edit().putString("active_plugin_id", p.id).apply()
                                             lastSavedText = "Плагин: ${p.name} (${p.heroLabel})"
                                         },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -1817,7 +1940,11 @@ private fun MixCamScreen(
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC2410C))
                                     ) { Text("Д+3", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
                                     Button(
-                                        onClick = { shotClockRunning = !shotClockRunning },
+                                        onClick = {
+                                            val nextRun = !shotClockRunning
+                                            shotClockRunning = nextRun
+                                            onQuickCommand("score.update", org.json.JSONObject().put("shot_clock_sec", shotClockSec).put("shot_clock_running", nextRun))
+                                        },
                                         contentPadding = PaddingValues(2.dp),
                                         modifier = Modifier.weight(1.1f).height(30.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = if (shotClockSec <= 5) Color.Red else Color(0xFFFACC15))
@@ -1831,13 +1958,19 @@ private fun MixCamScreen(
                                         )
                                     }
                                     Button(
-                                        onClick = { shotClockSec = 24 },
+                                        onClick = {
+                                            shotClockSec = 24
+                                            onQuickCommand("score.update", org.json.JSONObject().put("shot_clock_sec", 24).put("shot_clock_running", shotClockRunning))
+                                        },
                                         contentPadding = PaddingValues(2.dp),
                                         modifier = Modifier.weight(0.75f).height(30.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155))
                                     ) { Text("↺24", fontSize = 9.5.sp, maxLines = 1) }
                                     Button(
-                                        onClick = { shotClockSec = 14 },
+                                        onClick = {
+                                            shotClockSec = 14
+                                            onQuickCommand("score.update", org.json.JSONObject().put("shot_clock_sec", 14).put("shot_clock_running", shotClockRunning))
+                                        },
                                         contentPadding = PaddingValues(2.dp),
                                         modifier = Modifier.weight(0.75f).height(30.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155))
@@ -1857,7 +1990,11 @@ private fun MixCamScreen(
                                 }
                             } else if (activePluginId in setOf("volleyball", "table_tennis", "tennis")) {
                                 Button(
-                                    onClick = { serveIsHome = !serveIsHome },
+                                    onClick = {
+                                        val next = !serveIsHome
+                                        serveIsHome = next
+                                        onQuickCommand("score.update", org.json.JSONObject().put("serve", if (next) "home" else "away"))
+                                    },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                     modifier = Modifier.fillMaxWidth().height(28.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xB3000000))
@@ -1896,6 +2033,19 @@ private fun MixCamScreen(
                                                         if (autoPgm) Color(0xE69333EA) else Color(0x99000000),
                                                         RoundedCornerShape(8.dp)
                                                     )
+                                                    .clickable {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        val digits = id.filter { it.isDigit() }
+                                                        val camSlot = digits.toIntOrNull() ?: (slot.toIntOrNull() ?: 1)
+                                                        onQuickCommand(
+                                                            "scene.switch",
+                                                            org.json.JSONObject()
+                                                                .put("scene_id", "cam${camSlot}_main")
+                                                                .put("transition", miniTransition)
+                                                                .put("dur_ms", 0)
+                                                        )
+                                                        lastSavedText = "В эфир: $id"
+                                                    }
                                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
@@ -1987,6 +2137,19 @@ private fun MixCamScreen(
                             Button(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    showVirtualCams = !showVirtualCams
+                                },
+                                contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(horizontal = 3.dp).height(26.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (showVirtualCams) Color(0xFF9333EA) else Color(0x99000000)
+                                )
+                            ) {
+                                Text("VCAM", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     showManualWheel = !showManualWheel
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -2002,6 +2165,31 @@ private fun MixCamScreen(
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1
                                 )
+                            }
+                        }
+                    }
+
+                    // Mevo-style Virtual Cameras strip on Android (Wide / Left / Center / Right)
+                    if (showVirtualCams && !simpleOperatorMode && appMode != "console") {
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
+                        ) {
+                            listOf("wide" to "Общий", "left" to "Лево", "center" to "Центр", "right" to "Право").forEach { (id, lbl) ->
+                                val active = activeVirtualCam == id
+                                Button(
+                                    onClick = {
+                                        activeVirtualCam = id
+                                        lastSavedText = "VCAM: $lbl"
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 2.dp),
+                                    modifier = Modifier.padding(horizontal = 3.dp).height(24.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (active) Color(0xFF9333EA) else Color(0x99000000)
+                                    )
+                                ) {
+                                    Text(lbl, color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -2485,6 +2673,13 @@ private fun MixCamScreen(
             )
         }
 
+        if (showInstantReplayDialog) {
+            InstantReplayDialog(
+                initialWindowSec = activePlugin.windowSec,
+                onDismiss = { showInstantReplayDialog = false }
+            )
+        }
+
         if (showQrScannerDialog) {
             QrScannerDialog(
                 onQrScanned = { raw ->
@@ -2706,5 +2901,163 @@ private fun saveMp4ToGallery(context: Context, file: File): String {
         "Сохранено в Movies/MixCam/${file.name}"
     }.getOrElse { err ->
         "Ошибка сохранения: ${err.message}"
+    }
+}
+
+@Composable
+private fun InstantReplayDialog(
+    initialWindowSec: Int,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val latestFile = remember {
+        val dir = File(context.filesDir, "recordings")
+        dir.walkTopDown()
+            .filter { it.isFile && (it.extension.equals("mp4", true) || it.extension.equals("mov", true)) && it.length() > 10_000L }
+            .maxByOrNull { it.lastModified() }
+    }
+    var windowSec by remember { mutableStateOf(initialWindowSec) }
+    var slowMo by remember { mutableStateOf(false) }
+    var replayTick by remember { mutableStateOf(0) }
+    var clipStatus by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Мгновенный повтор") },
+        text = {
+            if (latestFile == null) {
+                Text("Записей пока нет. Нажмите LIVE/REC, чтобы MixCam сохранял локальный fMP4 для повтора без ПК.")
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AndroidView(
+                        factory = { ctx ->
+                            android.widget.VideoView(ctx).apply {
+                                setOnPreparedListener { mp ->
+                                    val seekMs = (mp.duration - windowSec * 1000).coerceAtLeast(0)
+                                    seekTo(seekMs)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                        runCatching {
+                                            mp.playbackParams = mp.playbackParams.setSpeed(if (slowMo) 0.5f else 1.0f)
+                                        }
+                                    }
+                                    start()
+                                }
+                            }
+                        },
+                        update = { vv ->
+                            val tagKey = "${latestFile.absolutePath}:$windowSec:$slowMo:$replayTick"
+                            if (vv.tag != tagKey) {
+                                vv.tag = tagKey
+                                vv.setVideoPath(latestFile.absolutePath)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(210.dp)
+                            .background(Color.Black, RoundedCornerShape(10.dp))
+                    )
+                    Text(
+                        "${latestFile.name} · -${windowSec}с · ${if (slowMo) "0.5×" else "1.0×"}",
+                        fontSize = 11.sp,
+                        color = Color.LightGray
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(5, 12, 20).forEach { sec ->
+                            Button(
+                                onClick = { windowSec = sec },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier.weight(1f).height(30.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (windowSec == sec) Color(0xFF9333EA) else Color(0xFF334155)
+                                )
+                            ) {
+                                Text("-${sec}с", fontSize = 10.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { slowMo = !slowMo },
+                            modifier = Modifier.weight(1f).height(32.dp)
+                        ) {
+                            Text(if (slowMo) "1.0×" else "0.5×", fontSize = 10.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = { replayTick++ },
+                            modifier = Modifier.weight(1f).height(32.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
+                        ) {
+                            Text("↺ Ещё раз", fontSize = 10.sp, maxLines = 1)
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            clipStatus = "Нарезка клипа ${windowSec}с…"
+                            scope.launch(Dispatchers.IO) {
+                                val res = trimMp4Clip(context, latestFile, windowSec)
+                                clipStatus = res
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(34.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
+                    ) {
+                        Text("✂ Клип ${windowSec}с (MP4 в Галерею)", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    clipStatus?.let {
+                        Text(it, fontSize = 10.sp, color = Color(0xFF4ADE80))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
+    )
+}
+
+private fun trimMp4Clip(context: Context, src: File, windowSec: Int): String {
+    return runCatching {
+        val extractor = android.media.MediaExtractor()
+        extractor.setDataSource(src.absolutePath)
+        val outDir = File(context.filesDir, "recordings/clips").apply { mkdirs() }
+        val outFile = File(outDir, "clip_${windowSec}s_${System.currentTimeMillis()}.mp4")
+        val muxer = android.media.MediaMuxer(outFile.absolutePath, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var maxDurUs = 0L
+        val trackMap = HashMap<Int, Int>()
+        for (i in 0 until extractor.trackCount) {
+            val fmt = extractor.getTrackFormat(i)
+            val mime = fmt.getString(android.media.MediaFormat.KEY_MIME) ?: continue
+            if (mime.startsWith("video/") || mime.startsWith("audio/")) {
+                if (fmt.containsKey(android.media.MediaFormat.KEY_DURATION)) {
+                    maxDurUs = maxOf(maxDurUs, fmt.getLong(android.media.MediaFormat.KEY_DURATION))
+                }
+                trackMap[i] = muxer.addTrack(fmt)
+                extractor.selectTrack(i)
+            }
+        }
+        val startUs = (maxDurUs - windowSec * 1_000_000L).coerceAtLeast(0L)
+        if (startUs > 0L) extractor.seekTo(startUs, android.media.MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+        muxer.start()
+        val buf = java.nio.ByteBuffer.allocate(1024 * 1024)
+        val info = android.media.MediaCodec.BufferInfo()
+        while (true) {
+            val size = extractor.readSampleData(buf, 0)
+            if (size < 0) break
+            val ti = extractor.sampleTrackIndex
+            val outIdx = trackMap[ti] ?: break
+            info.offset = 0
+            info.size = size
+            info.presentationTimeUs = (extractor.sampleTime - startUs).coerceAtLeast(0L)
+            info.flags = extractor.sampleFlags
+            muxer.writeSampleData(outIdx, buf, info)
+            extractor.advance()
+        }
+        muxer.stop()
+        muxer.release()
+        extractor.release()
+        saveMp4ToGallery(context, outFile)
+    }.getOrElse { err ->
+        "Ошибка нарезки: ${err.message}"
     }
 }

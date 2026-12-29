@@ -18,6 +18,8 @@ class LiveKitIntercomClient(private val context: Context) {
     private var room: Room? = null
     @Volatile var isConnected: Boolean = false
         private set
+    @Volatile var isMicEnabled: Boolean = true
+        private set
     @Volatile var statusMessage: String = "Интерком выкл."
         private set
 
@@ -62,6 +64,7 @@ class LiveKitIntercomClient(private val context: Context) {
             lkRoom.localParticipant.setMicrophoneEnabled(true)
             room = lkRoom
             isConnected = true
+            isMicEnabled = true
             statusMessage = "🎙 LiveKit в эфире ($roomName)"
             statusMessage
         }.getOrElse { err ->
@@ -71,10 +74,19 @@ class LiveKitIntercomClient(private val context: Context) {
         }
     }
 
+    suspend fun setMicEnabled(enabled: Boolean): String {
+        val lkRoom = room ?: return "Интерком выкл."
+        runCatching { lkRoom.localParticipant.setMicrophoneEnabled(enabled) }
+        isMicEnabled = enabled
+        statusMessage = if (enabled) "🎙 Микрофон ВКЛ" else "🔇 Микрофон MUTE"
+        return statusMessage
+    }
+
     fun disconnect(): String {
         runCatching { room?.disconnect() }
         room = null
         isConnected = false
+        isMicEnabled = false
         statusMessage = "Интерком выкл."
         return statusMessage
     }

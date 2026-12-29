@@ -195,6 +195,7 @@ struct ContentView: View {
     @State private var showMiniConsole = false
     @AppStorage("mixcam_app_mode") private var appMode: String = "hybrid"
     @AppStorage("mixcam_mixer_fps") private var mixerFps: Int = 60
+    @AppStorage("mixcam_simple_operator") private var simpleOperatorMode: Bool = false
     @AppStorage("mixcam_active_plugin") private var activePluginId: String = "futsal"
     private var activePlugin: MixCamPluginProfile {
         MixCamPluginProfile.all.first { $0.id == activePluginId } ?? MixCamPluginProfile.all[0]
@@ -214,6 +215,11 @@ struct ContentView: View {
     @State private var showZebraGuides = false
     @State private var showHistogram = false
     @State private var showArcControls = false
+    @State private var showCamTools = false
+    @State private var showVirtualCams = false
+    @State private var activeVirtualCam: String = "wide"
+    @State private var vcamScale: CGFloat = 1.0
+    @State private var vcamPanX: CGFloat = 0.0
     @State private var lumaBins: [Double] = Array(repeating: 0.0, count: 20)
     @State private var showNetGraph = false
     @State private var bitrateHistory: [Double] = []
@@ -452,6 +458,11 @@ struct ContentView: View {
                             Haptics.tap()
                             camera.setZoom(1.0)
                             pinchStartZoom = 1.0
+                            withAnimation(.spring(duration: 0.3)) {
+                                activeVirtualCam = "wide"
+                                vcamScale = 1.0
+                                vcamPanX = 0
+                            }
                         }
                         .onTapGesture(coordinateSpace: .local) { loc in
                             if hudHidden {
@@ -511,6 +522,9 @@ struct ContentView: View {
                         .allowsHitTesting(false)
                     }
                 }
+                .scaleEffect(vcamScale)
+                .offset(x: vcamPanX)
+                .clipped()
                 .ignoresSafeArea()
 
                 // Full-screen Tally border (visible peripherally on PGM/PVW)
@@ -1115,6 +1129,7 @@ struct ContentView: View {
                                         Button {
                                             Haptics.tap()
                                             shotClockRunning.toggle()
+                                            ws.sendQuickCommand(type: "score.update", payload: ["shot_clock_sec": shotClockSec, "shot_clock_running": shotClockRunning])
                                         } label: {
                                             Text(shotClockRunning ? "⏸ \(shotClockSec)с" : "▶ \(shotClockSec)с")
                                                 .font(.system(size: 11, weight: .black, design: .monospaced))
@@ -1125,9 +1140,11 @@ struct ContentView: View {
                                         .buttonStyle(.plain)
                                         ProHudButton(icon: "arrow.counterclockwise", title: "24с", activeColor: .black.opacity(0.65), compact: true) {
                                             Haptics.tap(); shotClockSec = 24
+                                            ws.sendQuickCommand(type: "score.update", payload: ["shot_clock_sec": 24, "shot_clock_running": shotClockRunning])
                                         }
                                         ProHudButton(icon: "arrow.counterclockwise", title: "14с", activeColor: .black.opacity(0.65), compact: true) {
                                             Haptics.tap(); shotClockSec = 14
+                                            ws.sendQuickCommand(type: "score.update", payload: ["shot_clock_sec": 14, "shot_clock_running": shotClockRunning])
                                         }
                                         ProHudButton(icon: "plus.circle.fill", title: "Г+2", activeColor: .green.opacity(0.75), compact: true) {
                                             Haptics.heavy()
@@ -1147,6 +1164,7 @@ struct ContentView: View {
                                         Button {
                                             Haptics.tap()
                                             serveIsHome.toggle()
+                                            ws.sendQuickCommand(type: "score.update", payload: ["serve": serveIsHome ? "home" : "away"])
                                         } label: {
                                             HStack(spacing: 6) {
                                                 Circle().fill(serveIsHome ? Color.yellow : Color.gray.opacity(0.35)).frame(width: 8, height: 8)
@@ -1172,13 +1190,24 @@ struct ContentView: View {
                                                     .padding(.vertical, 4)
                                             } else {
                                                 ForEach(boardSummaries, id: \.id) { b in
-                                                    Text("\(b.autoPgm ? "🔥 " : "")\(b.id) · \(Int(b.evalCp))cp · \(b.clockSec)с")
-                                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                                        .foregroundStyle(.white)
-                                                        .padding(.horizontal, 8)
-                                                        .padding(.vertical, 4)
-                                                        .background(b.autoPgm ? Color.purple.opacity(0.9) : Color.black.opacity(0.6), in: Capsule())
-                                                        .overlay(Capsule().stroke(b.autoPgm ? Color.yellow : Color.white.opacity(0.2), lineWidth: 1))
+                                                    Button {
+                                                        Haptics.heavy()
+                                                        let digits = b.id.filter { $0.isNumber }
+                                                        let camSlot = Int(digits) ?? ws.slot
+                                                        let payload: [String: Any] = ["scene_id": "cam\(camSlot)_main", "transition": miniTransition, "dur_ms": 0]
+                                                        localHub.applyLocalCommand(type: "scene.switch", payload: payload)
+                                                        ws.sendQuickCommand(type: "scene.switch", payload: payload)
+                                                        hudToastText = "В эфир: \(b.id)"
+                                                    } label: {
+                                                        Text("\(b.autoPgm ? "🔥 " : "")\(b.id) · \(Int(b.evalCp))cp · \(b.clockSec)с")
+                                                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                                            .foregroundStyle(.white)
+                                                            .padding(.horizontal, 8)
+                                                            .padding(.vertical, 4)
+                                                            .background(b.autoPgm ? Color.purple.opacity(0.9) : Color.black.opacity(0.6), in: Capsule())
+                                                            .overlay(Capsule().stroke(b.autoPgm ? Color.yellow : Color.white.opacity(0.2), lineWidth: 1))
+                                                    }
+                                                    .buttonStyle(.plain)
                                                 }
                                             }
                                         }
@@ -1195,9 +1224,161 @@ struct ContentView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
 
-                        // Compact Zoom / Flip / Mini-Console Glass Pill
+                        // Expandable compact tools strip (keeps bottom zoom pill ultra-clean!)
+                        if showCamTools {
+                            HStack(spacing: 6) {
+                                Button {
+                                    camera.switchCameraPosition()
+                                } label: {
+                                    Image(systemName: "arrow.triangle.2.circlepath.camera")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .frame(minWidth: 34, minHeight: 30)
+                                        .background(.ultraThinMaterial, in: Capsule())
+                                        .foregroundStyle(.white)
+                                }
+                                Button {
+                                    withAnimation(.spring(duration: 0.25)) {
+                                        let next = !showManualWheel
+                                        showManualWheel = next
+                                        if next { showMiniConsole = false }
+                                    }
+                                } label: {
+                                    Image(systemName: "dial.medium.fill")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .frame(minWidth: 34, minHeight: 30)
+                                        .background(showManualWheel ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.ultraThinMaterial))
+                                        .foregroundStyle(showManualWheel ? .black : .white)
+                                        .clipShape(Capsule())
+                                }
+                                Button {
+                                    Haptics.tap()
+                                    let next = !showZebraGuides
+                                    withAnimation(.easeOut(duration: 0.2)) { showZebraGuides = next }
+                                    camera.setScopeOverlayEnabled(next)
+                                } label: {
+                                    Text("ZEB")
+                                        .font(.system(size: 9.5, weight: .black))
+                                        .frame(minWidth: 32, minHeight: 30)
+                                        .background(showZebraGuides ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.ultraThinMaterial))
+                                        .foregroundStyle(showZebraGuides ? .black : .white)
+                                        .clipShape(Capsule())
+                                }
+                                Button {
+                                    Haptics.tap()
+                                    withAnimation(.easeOut(duration: 0.2)) { showHistogram.toggle() }
+                                } label: {
+                                    Text("HIST")
+                                        .font(.system(size: 8.5, weight: .black))
+                                        .frame(minWidth: 34, minHeight: 30)
+                                        .background(showHistogram ? AnyShapeStyle(Color.cyan) : AnyShapeStyle(.ultraThinMaterial))
+                                        .foregroundStyle(showHistogram ? .black : .white)
+                                        .clipShape(Capsule())
+                                }
+                                Button {
+                                    Haptics.tap()
+                                    withAnimation(.easeOut(duration: 0.2)) { showArcControls.toggle() }
+                                } label: {
+                                    Text("ARC")
+                                        .font(.system(size: 8.5, weight: .black))
+                                        .frame(minWidth: 32, minHeight: 30)
+                                        .background(showArcControls ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.ultraThinMaterial))
+                                        .foregroundStyle(showArcControls ? .black : .white)
+                                        .clipShape(Capsule())
+                                }
+                                if verticalSizeClass != .compact {
+                                    Button {
+                                        Haptics.tap()
+                                        let next = !showAiFraming
+                                        withAnimation(.easeOut(duration: 0.2)) { showAiFraming = next }
+                                        if next {
+                                            aiController.reset()
+                                            camera.setAiTrackingEnabled(true) { res in
+                                                if res.detectedCount > 0 {
+                                                    let st = aiController.update(targetX: res.centerX, targetY: res.centerY, dt: 0.066)
+                                                    Task { @MainActor in
+                                                        aiFrameState = st
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            camera.setAiTrackingEnabled(false) { _ in }
+                                        }
+                                    } label: {
+                                        Text("AI")
+                                            .font(.system(size: 9.5, weight: .black))
+                                            .frame(minWidth: 30, minHeight: 30)
+                                            .background(showAiFraming ? AnyShapeStyle(Color.green) : AnyShapeStyle(.ultraThinMaterial))
+                                            .foregroundStyle(showAiFraming ? .black : .white)
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                                Button {
+                                    Haptics.tap()
+                                    withAnimation(.spring(duration: 0.22)) {
+                                        showVirtualCams.toggle()
+                                    }
+                                } label: {
+                                    Text("VCAM")
+                                        .font(.system(size: 8.0, weight: .black))
+                                        .frame(minWidth: 36, minHeight: 30)
+                                        .background(showVirtualCams ? AnyShapeStyle(Color.purple) : AnyShapeStyle(.ultraThinMaterial))
+                                        .foregroundStyle(.white)
+                                        .clipShape(Capsule())
+                                }
+                                Button {
+                                    Haptics.tap()
+                                    camera.isOrientationLocked.toggle()
+                                    if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                                        let mask: UIInterfaceOrientationMask = camera.isOrientationLocked
+                                            ? (scene.interfaceOrientation.isLandscape ? .landscape : .portrait)
+                                            : [.portrait, .landscapeLeft, .landscapeRight]
+                                        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+                                    }
+                                } label: {
+                                    Image(systemName: camera.isOrientationLocked ? "lock.rotation" : "arrow.up.left.and.down.right.magnifyingglass")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .frame(minWidth: 32, minHeight: 30)
+                                        .background(camera.isOrientationLocked ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.ultraThinMaterial))
+                                        .foregroundStyle(.white)
+                                        .clipShape(Capsule())
+                                }
+                            }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+
+                        // Mevo-style Virtual Cameras from 1 phone (Wide / Left / Center / Right with real pan offset!)
+                        if showVirtualCams && !simpleOperatorMode {
+                            HStack(spacing: 6) {
+                                ForEach([
+                                    ("wide", "Общий", 1.0, 0.0),
+                                    ("left", "Лево", 1.8, 120.0),
+                                    ("center", "Центр", 2.0, 0.0),
+                                    ("right", "Право", 1.8, -120.0)
+                                ], id: \.0) { id, label, zoom, panX in
+                                    let active = (activeVirtualCam == id)
+                                    Button(label) {
+                                        Haptics.tap()
+                                        withAnimation(.spring(duration: 0.35)) {
+                                            activeVirtualCam = id
+                                            vcamScale = CGFloat(zoom)
+                                            vcamPanX = CGFloat(panX)
+                                        }
+                                        hudToastText = "VCAM: \(label) (\(String(format: "%.1f×", zoom)))"
+                                    }
+                                    .font(.system(size: 10, weight: .bold))
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 28)
+                                    .background(active ? AnyShapeStyle(Color.purple) : AnyShapeStyle(.ultraThinMaterial))
+                                    .foregroundStyle(.white)
+                                    .clipShape(Capsule())
+                                }
+                            }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+
+                        // Compact Zoom Pill (only 1x / 2x / 3x + expandable tools button!)
                         HStack(spacing: 6) {
-                            ForEach([1.0, 2.0, 3.0], id: \.self) { z in
+                            ForEach(simpleOperatorMode ? [1.0, 2.0] : [1.0, 2.0, 3.0], id: \.self) { z in
                                 let selected = abs(Double(camera.zoomFactor) - z) < 0.25
                                 Button(String(format: "%.0f×", z)) {
                                     camera.setZoom(CGFloat(z))
@@ -1209,103 +1390,22 @@ struct ContentView: View {
                                 .foregroundStyle(selected ? .black : .white)
                                 .clipShape(Capsule())
                             }
-                            Button {
-                                camera.switchCameraPosition()
-                            } label: {
-                                Image(systemName: "arrow.triangle.2.circlepath.camera")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .frame(minWidth: 34, minHeight: 30)
-                                    .background(.ultraThinMaterial, in: Capsule())
-                                    .foregroundStyle(.white)
-                            }
-                            Button {
-                                withAnimation(.spring(duration: 0.25)) { showManualWheel.toggle() }
-                            } label: {
-                                Image(systemName: "dial.medium.fill")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .frame(minWidth: 34, minHeight: 30)
-                                    .background(showManualWheel ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.ultraThinMaterial))
-                                    .foregroundStyle(showManualWheel ? .black : .white)
-                                    .clipShape(Capsule())
-                            }
-                            Button {
-                                Haptics.tap()
-                                let next = !showZebraGuides
-                                withAnimation(.easeOut(duration: 0.2)) { showZebraGuides = next }
-                                camera.setScopeOverlayEnabled(next)
-                            } label: {
-                                Text("ZEB")
-                                    .font(.system(size: 9.5, weight: .black))
-                                    .frame(minWidth: 32, minHeight: 30)
-                                    .background(showZebraGuides ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.ultraThinMaterial))
-                                    .foregroundStyle(showZebraGuides ? .black : .white)
-                                    .clipShape(Capsule())
-                            }
-                            Button {
-                                Haptics.tap()
-                                withAnimation(.easeOut(duration: 0.2)) { showHistogram.toggle() }
-                            } label: {
-                                Text("HIST")
-                                    .font(.system(size: 8.5, weight: .black))
-                                    .frame(minWidth: 34, minHeight: 30)
-                                    .background(showHistogram ? AnyShapeStyle(Color.cyan) : AnyShapeStyle(.ultraThinMaterial))
-                                    .foregroundStyle(showHistogram ? .black : .white)
-                                    .clipShape(Capsule())
-                            }
-                            Button {
-                                Haptics.tap()
-                                withAnimation(.easeOut(duration: 0.2)) { showArcControls.toggle() }
-                            } label: {
-                                Text("ARC")
-                                    .font(.system(size: 8.5, weight: .black))
-                                    .frame(minWidth: 32, minHeight: 30)
-                                    .background(showArcControls ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.ultraThinMaterial))
-                                    .foregroundStyle(showArcControls ? .black : .white)
-                                    .clipShape(Capsule())
-                            }
-                            if verticalSizeClass != .compact {
+                            if !simpleOperatorMode {
                                 Button {
                                     Haptics.tap()
-                                    let next = !showAiFraming
-                                    withAnimation(.easeOut(duration: 0.2)) { showAiFraming = next }
-                                    if next {
-                                        aiController.reset()
-                                        camera.setAiTrackingEnabled(true) { res in
-                                            if res.detectedCount > 0 {
-                                                let st = aiController.update(targetX: res.centerX, targetY: res.centerY, dt: 0.066)
-                                                Task { @MainActor in
-                                                    aiFrameState = st
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        camera.setAiTrackingEnabled(false) { _ in }
+                                    withAnimation(.spring(duration: 0.22)) {
+                                        let next = !showCamTools
+                                        showCamTools = next
+                                        if next { showMiniConsole = false }
                                     }
                                 } label: {
-                                    Text("AI")
-                                        .font(.system(size: 9.5, weight: .black))
-                                        .frame(minWidth: 30, minHeight: 30)
-                                        .background(showAiFraming ? AnyShapeStyle(Color.green) : AnyShapeStyle(.ultraThinMaterial))
-                                        .foregroundStyle(showAiFraming ? .black : .white)
+                                    Image(systemName: showCamTools ? "chevron.down" : "ellipsis")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .frame(minWidth: 36, minHeight: 30)
+                                        .background(showCamTools ? AnyShapeStyle(Color.cyan) : AnyShapeStyle(.ultraThinMaterial))
+                                        .foregroundStyle(showCamTools ? .black : .white)
                                         .clipShape(Capsule())
                                 }
-                            }
-                            Button {
-                                Haptics.tap()
-                                camera.isOrientationLocked.toggle()
-                                if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
-                                    let mask: UIInterfaceOrientationMask = camera.isOrientationLocked
-                                        ? (scene.interfaceOrientation.isLandscape ? .landscape : .portrait)
-                                        : [.portrait, .landscapeLeft, .landscapeRight]
-                                    scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
-                                }
-                            } label: {
-                                Image(systemName: camera.isOrientationLocked ? "lock.rotation" : "arrow.up.left.and.down.right.magnifyingglass")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .frame(minWidth: 32, minHeight: 30)
-                                    .background(camera.isOrientationLocked ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.ultraThinMaterial))
-                                    .foregroundStyle(.white)
-                                    .clipShape(Capsule())
                             }
                         }
                         .padding(.bottom, 2)
@@ -1538,43 +1638,45 @@ struct ContentView: View {
                         // Left rail: top (above notch) = LIVE + OLED, bottom (below notch) = AE/AF + AI
                         VStack(spacing: 0) {
                             VStack(spacing: 4) {
-                                ProHudButton(
-                                    icon: "dot.radiowaves.left.and.right",
-                                    title: camera.isStreaming ? "СТОП*" : "LIVE",
-                                    activeColor: camera.isStreaming ? .red.opacity(0.9) : nil,
-                                    minHeight: railBtnH
-                                ) {
-                                    guard Date() >= suppressTapUntil else { return }
-                                    Haptics.heavy()
-                                    if camera.isStreaming {
-                                        hudToastText = "Удерживайте СТОП* для остановки эфира"
-                                        Task { @MainActor in
-                                            try? await Task.sleep(for: .seconds(2))
-                                            hudToastText = nil
-                                        }
-                                    } else {
-                                        let profile: VideoCodecProfile = useHevc ? .hevc1080p60 : .h2641080p60
-                                        camera.startStreaming(
-                                            host: ws.serverHost,
-                                            port: srtPort,
-                                            slot: ws.slot,
-                                            passphrase: srtPassphrase,
-                                            profile: profile
-                                        )
-                                    }
-                                }
-                                .simultaneousGesture(
-                                    LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                                if !simpleOperatorMode {
+                                    ProHudButton(
+                                        icon: "dot.radiowaves.left.and.right",
+                                        title: camera.isStreaming ? "СТОП*" : "LIVE",
+                                        activeColor: camera.isStreaming ? .red.opacity(0.9) : nil,
+                                        minHeight: railBtnH
+                                    ) {
+                                        guard Date() >= suppressTapUntil else { return }
+                                        Haptics.heavy()
                                         if camera.isStreaming {
-                                            suppressTapUntil = Date().addingTimeInterval(0.7)
-                                            Haptics.heavy()
-                                            camera.stopStreaming()
-                                            hudToastText = nil
+                                            hudToastText = "Удерживайте СТОП* для остановки эфира"
+                                            Task { @MainActor in
+                                                try? await Task.sleep(for: .seconds(2))
+                                                hudToastText = nil
+                                            }
+                                        } else {
+                                            let profile: VideoCodecProfile = useHevc ? .hevc1080p60 : .h2641080p60
+                                            camera.startStreaming(
+                                                host: ws.serverHost,
+                                                port: srtPort,
+                                                slot: ws.slot,
+                                                passphrase: srtPassphrase,
+                                                profile: profile
+                                            )
                                         }
                                     }
-                                )
-                                ProHudButton(icon: "moon.fill", title: "OLED", minHeight: railBtnH) {
-                                    camera.setOledLockMode(true)
+                                    .simultaneousGesture(
+                                        LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                                            if camera.isStreaming {
+                                                suppressTapUntil = Date().addingTimeInterval(0.7)
+                                                Haptics.heavy()
+                                                camera.stopStreaming()
+                                                hudToastText = nil
+                                            }
+                                        }
+                                    )
+                                    ProHudButton(icon: "moon.fill", title: "OLED", minHeight: railBtnH) {
+                                        camera.setOledLockMode(true)
+                                    }
                                 }
                             }
                             Spacer(minLength: 12)
@@ -1588,26 +1690,28 @@ struct ContentView: View {
                                 ) {
                                     camera.toggleExposureFocusLock()
                                 }
-                                ProHudButton(
-                                    icon: "viewfinder",
-                                    title: "AI",
-                                    activeColor: showAiFraming ? .green.opacity(0.9) : nil,
-                                    foreground: showAiFraming ? .black : .white,
-                                    minHeight: railBtnH
-                                ) {
-                                    Haptics.tap()
-                                    let next = !showAiFraming
-                                    withAnimation(.easeOut(duration: 0.2)) { showAiFraming = next }
-                                    if next {
-                                        aiController.reset()
-                                        camera.setAiTrackingEnabled(true) { res in
-                                            if res.detectedCount > 0 {
-                                                let st = aiController.update(targetX: res.centerX, targetY: res.centerY, dt: 0.066)
-                                                Task { @MainActor in aiFrameState = st }
+                                if !simpleOperatorMode {
+                                    ProHudButton(
+                                        icon: "viewfinder",
+                                        title: "AI",
+                                        activeColor: showAiFraming ? .green.opacity(0.9) : nil,
+                                        foreground: showAiFraming ? .black : .white,
+                                        minHeight: railBtnH
+                                    ) {
+                                        Haptics.tap()
+                                        let next = !showAiFraming
+                                        withAnimation(.easeOut(duration: 0.2)) { showAiFraming = next }
+                                        if next {
+                                            aiController.reset()
+                                            camera.setAiTrackingEnabled(true) { res in
+                                                if res.detectedCount > 0 {
+                                                    let st = aiController.update(targetX: res.centerX, targetY: res.centerY, dt: 0.066)
+                                                    Task { @MainActor in aiFrameState = st }
+                                                }
                                             }
+                                        } else {
+                                            camera.setAiTrackingEnabled(false) { _ in }
                                         }
-                                    } else {
-                                        camera.setAiTrackingEnabled(false) { _ in }
                                     }
                                 }
                             }
@@ -1646,19 +1750,30 @@ struct ContentView: View {
                             }
                             Spacer(minLength: 12)
                             VStack(spacing: 4) {
-                                ProHudButton(
-                                    icon: "slider.horizontal.3",
-                                    title: "Пульт",
-                                    activeColor: showMiniConsole || appMode == "console" ? .green.opacity(0.82) : nil,
-                                    minHeight: railBtnH
-                                ) {
-                                    Haptics.tap()
-                                    if appMode == "console" {
-                                        appMode = "hybrid"
-                                        camera.resumeSession()
-                                        showMiniConsole = true
-                                    } else {
-                                        withAnimation(.spring(duration: 0.25)) { showMiniConsole.toggle() }
+                                if !simpleOperatorMode {
+                                    ProHudButton(
+                                        icon: "slider.horizontal.3",
+                                        title: "Пульт",
+                                        activeColor: showMiniConsole || appMode == "console" ? .green.opacity(0.82) : nil,
+                                        minHeight: railBtnH
+                                    ) {
+                                        Haptics.tap()
+                                        if appMode == "console" {
+                                            appMode = "hybrid"
+                                            camera.resumeSession()
+                                            showMiniConsole = true
+                                            showCamTools = false
+                                            showManualWheel = false
+                                        } else {
+                                            withAnimation(.spring(duration: 0.25)) {
+                                                let next = !showMiniConsole
+                                                showMiniConsole = next
+                                                if next {
+                                                    showCamTools = false
+                                                    showManualWheel = false
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 ProHudButton(
@@ -1846,6 +1961,11 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
         }
+        .task(id: hudToastText) {
+            guard hudToastText != nil else { return }
+            try? await Task.sleep(for: .milliseconds(1500))
+            if !Task.isCancelled { hudToastText = nil }
+        }
         .onChange(of: camera.thermalAutoThrottled) { _, throttled in
             if throttled {
                 Haptics.heavy()
@@ -2005,6 +2125,34 @@ struct ContentView: View {
                         Text("Кнопка быстрого повтора и тег события меняются автоматически под выбранную дисциплину: сейчас \(activePlugin.heroLabel).")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                        Button {
+                            Haptics.heavy()
+                            ws.homeScore = 0
+                            ws.awayScore = 0
+                            ws.homeFouls = 0
+                            shotClockSec = 24
+                            shotClockRunning = false
+                            ws.sendQuickCommand(type: "score.update", payload: ["home_score": 0, "away_score": 0, "home_fouls": 0, "clock_running": false, "shot_clock_sec": 24])
+                            if !camera.isRecording {
+                                camera.startRecording(matchId: camera.currentMatchId)
+                            }
+                            camera.isOrientationLocked = true
+                            if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                                let mask: UIInterfaceOrientationMask = scene.interfaceOrientation.isLandscape ? .landscape : .portrait
+                                scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+                            }
+                            hudToastText = "Чистый старт: \(activePlugin.name) · 0:0 · REC · 🔒"
+                            showConnectSheet = false
+                        } label: {
+                            Label("Чистый старт матча (0:0 + REC + 🔒)", systemImage: "flag.checkered")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(Color.green.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                        Toggle("Упрощённый экран (REC, AE/AF, 1×/2×, \(activePlugin.heroLabel))", isOn: $simpleOperatorMode)
+                            .font(.subheadline)
                     }
                     Section("Оптимизация под iPhone 16e (A18)") {
                         Button {

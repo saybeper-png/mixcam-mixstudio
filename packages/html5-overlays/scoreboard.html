@@ -95,6 +95,26 @@
       min-width: 78px;
       text-align: center;
     }
+    .shot-clock {
+      font-size: 20px;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: #facc15;
+      color: #0f172a;
+      display: none;
+    }
+    .shot-clock.danger { background: #dc2626; color: #ffffff; }
+    .serve-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 999px;
+      background: #facc15;
+      box-shadow: 0 0 8px rgba(250, 204, 21, 0.85);
+      display: none;
+    }
+    .serve-dot.active { display: inline-block; }
 
     .status-pill {
       position: absolute;
@@ -149,6 +169,7 @@
   <div class="scorebug" id="scorebug">
     <div class="brand">LIVE</div>
     <div class="team">
+      <span class="serve-dot" id="homeServe"></span>
       <span class="team-name" id="homeName">МИКА</span>
       <span class="fouls" id="homeFouls">ФОЛ 0</span>
     </div>
@@ -160,10 +181,12 @@
     <div class="team">
       <span class="fouls" id="awayFouls">ФОЛ 0</span>
       <span class="team-name right" id="awayName">ГОСТИ</span>
+      <span class="serve-dot" id="awayServe"></span>
     </div>
     <div class="meta">
       <span class="period" id="periodLabel">1Т</span>
       <span class="clock" id="clockLabel">00:00</span>
+      <span class="shot-clock" id="shotClock">24</span>
     </div>
   </div>
 
@@ -245,6 +268,19 @@
       }
       if (typeof p.clock_running === "boolean") {
         clockRunning = p.clock_running;
+      }
+
+      if (typeof p.shot_clock_sec === "number") {
+        const scEl = document.getElementById("shotClock");
+        const sc = Math.max(0, Math.floor(p.shot_clock_sec));
+        scEl.style.display = "inline-block";
+        scEl.textContent = String(sc);
+        scEl.className = sc <= 5 ? "shot-clock danger" : "shot-clock";
+      }
+
+      if (typeof p.serve === "string") {
+        document.getElementById("homeServe").className = p.serve === "home" ? "serve-dot active" : "serve-dot";
+        document.getElementById("awayServe").className = p.serve === "away" ? "serve-dot active" : "serve-dot";
       }
 
       const hf = document.getElementById("homeFouls");
