@@ -53,6 +53,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -581,6 +582,27 @@ class MainActivity : ComponentActivity() {
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+private data class MixCamPluginProfile(
+    val id: String,
+    val name: String,
+    val heroLabel: String,
+    val windowSec: Int,
+    val tag: String,
+    val addsScore: Boolean
+)
+
+private val ALL_PLUGIN_PROFILES = listOf(
+    MixCamPluginProfile("futsal", "⚽ Футзал", "ГОЛ+12с", 12, "GOAL", true),
+    MixCamPluginProfile("football", "⚽ Футбол", "ГОЛ+12с", 12, "GOAL", true),
+    MixCamPluginProfile("basketball", "🏀 Баскетбол", "ДАНК+10с", 10, "HIGHLIGHT", true),
+    MixCamPluginProfile("volleyball", "🏐 Волейбол", "РОЗ.+10с", 10, "RALLY", true),
+    MixCamPluginProfile("table_tennis", "🏓 Наст. тен.", "ОЧКО+8с", 8, "POINT", true),
+    MixCamPluginProfile("tennis", "🎾 Б. теннис", "ЭЙС+10с", 10, "ACE", true),
+    MixCamPluginProfile("chess", "♟ Шахматы 50", "ЗЕВОК+12с", 12, "BLUNDER", false),
+    MixCamPluginProfile("checkers", "⛀ Шашки 50", "УДАР+10с", 10, "CAPTURE", false),
+    MixCamPluginProfile("go", "⚫⚪ Го 50", "КО+12с", 12, "KO_FIGHT", false)
+)
+
 @Composable
 private fun MixCamScreen(
     tallyState: String,
@@ -681,7 +703,56 @@ private fun MixCamScreen(
     var manualIso by remember { mutableStateOf(400) }
     var manualShutter by remember { mutableStateOf(120) }
     var manualWb by remember { mutableStateOf(4800) }
+    var activePluginId by remember { mutableStateOf("futsal") }
+    val activePlugin = ALL_PLUGIN_PROFILES.firstOrNull { it.id == activePluginId } ?: ALL_PLUGIN_PROFILES[0]
+    var shotClockSec by remember { mutableStateOf(24) }
+    var shotClockRunning by remember { mutableStateOf(false) }
+    var serveIsHome by remember { mutableStateOf(true) }
+    var boardSummaries by remember { mutableStateOf(listOf<Triple<String, Int, Boolean>>()) }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    LaunchedEffect(shotClockRunning, activePluginId) {
+        if (!shotClockRunning || activePluginId != "basketball") return@LaunchedEffect
+        while (shotClockRunning && shotClockSec > 0) {
+            delay(1000L)
+            shotClockSec = (shotClockSec - 1).coerceAtLeast(0)
+        }
+        if (shotClockSec == 0) shotClockRunning = false
+    }
+
+    LaunchedEffect(activePluginId, host, port, useTls) {
+        if (activePluginId !in setOf("chess", "checkers", "go")) return@LaunchedEffect
+        while (true) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val scheme = if (useTls) "https" else "http"
+                    val u = java.net.URL("$scheme://$host:$port/api/plugins/board/state?game=$activePluginId")
+                    val conn = (u.openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 1500
+                        readTimeout = 1500
+                    }
+                    val body = conn.inputStream.bufferedReader().readText()
+                    val arr = org.json.JSONObject(body).optJSONArray("boards")
+                    val list = mutableListOf<Triple<String, Int, Boolean>>()
+                    if (arr != null) {
+                        for (i in 0 until arr.length().coerceAtMost(8)) {
+                            val item = arr.getJSONObject(i)
+                            list.add(
+                                Triple(
+                                    item.optString("board_id", "?"),
+                                    item.optDouble("eval_cp", 0.0).toInt(),
+                                    item.optBoolean("auto_pgm_recommended", false)
+                                )
+                            )
+                        }
+                    }
+                    boardSummaries = list
+                    conn.disconnect()
+                }
+            }
+            delay(3000L)
+        }
+    }
 
     LaunchedEffect(goalFlash) {
         if (goalFlash) {
@@ -1397,6 +1468,30 @@ private fun MixCamScreen(
                                     Text("Скрыть")
                                 }
                             }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                            ) {
+                                ALL_PLUGIN_PROFILES.forEach { p ->
+                                    val selected = p.id == activePluginId
+                                    Button(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            activePluginId = p.id
+                                            lastSavedText = "Плагин: ${p.name} (${p.heroLabel})"
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(26.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (selected) Color(0xFF9333EA) else Color(0xFF1F2937)
+                                        )
+                                    ) {
+                                        Text(p.name, color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1608,23 +1703,25 @@ private fun MixCamScreen(
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         val sNum = (slot.toIntOrNull() ?: 3).coerceIn(1, 9)
-                                        onQuickCommand("score.update", org.json.JSONObject().put("home_score", homeScore + 1))
+                                        if (activePlugin.addsScore) {
+                                            onQuickCommand("score.update", org.json.JSONObject().put("home_score", homeScore + 1))
+                                        }
                                         onQuickCommand(
                                             "replay.trigger",
                                             org.json.JSONObject()
                                                 .put("slot", sNum)
-                                                .put("window_sec", 12)
+                                                .put("window_sec", activePlugin.windowSec)
                                                 .put("aspect", "16:9")
-                                                .put("tag", "GOAL")
+                                                .put("tag", activePlugin.tag)
                                         )
-                                        lastSavedText = "ГОЛ + повтор 12с отправлен"
+                                        lastSavedText = "${activePlugin.name}: ${activePlugin.heroLabel}"
                                         goalFlash = true
                                     },
                                     contentPadding = PaddingValues(horizontal = 3.dp, vertical = 4.dp),
                                     modifier = Modifier.weight(1.0f).height(36.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
                                 ) {
-                                    Text("ГОЛ+12с", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text(activePlugin.heroLabel, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                                 Button(
                                     onClick = {
@@ -1700,6 +1797,108 @@ private fun MixCamScreen(
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
                                     ) {
                                         Text("↺${sec}с", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                }
+                            }
+
+                            // Dynamic Plugin Row 4: Basketball (+2/+3 & 24s), Serve indicator, or Board-Games live list
+                            if (activePluginId == "basketball") {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        onClick = { onQuickCommand("score.update", org.json.JSONObject().put("home_score", homeScore + 2)) },
+                                        contentPadding = PaddingValues(2.dp),
+                                        modifier = Modifier.weight(0.8f).height(30.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA580C))
+                                    ) { Text("Д+2", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                                    Button(
+                                        onClick = { onQuickCommand("score.update", org.json.JSONObject().put("home_score", homeScore + 3)) },
+                                        contentPadding = PaddingValues(2.dp),
+                                        modifier = Modifier.weight(0.8f).height(30.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC2410C))
+                                    ) { Text("Д+3", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                                    Button(
+                                        onClick = { shotClockRunning = !shotClockRunning },
+                                        contentPadding = PaddingValues(2.dp),
+                                        modifier = Modifier.weight(1.1f).height(30.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = if (shotClockSec <= 5) Color.Red else Color(0xFFFACC15))
+                                    ) {
+                                        Text(
+                                            if (shotClockRunning) "⏸ ${shotClockSec}с" else "▶ ${shotClockSec}с",
+                                            color = if (shotClockSec <= 5) Color.White else Color.Black,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { shotClockSec = 24 },
+                                        contentPadding = PaddingValues(2.dp),
+                                        modifier = Modifier.weight(0.75f).height(30.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155))
+                                    ) { Text("↺24", fontSize = 9.5.sp, maxLines = 1) }
+                                    Button(
+                                        onClick = { shotClockSec = 14 },
+                                        contentPadding = PaddingValues(2.dp),
+                                        modifier = Modifier.weight(0.75f).height(30.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155))
+                                    ) { Text("↺14", fontSize = 9.5.sp, maxLines = 1) }
+                                    Button(
+                                        onClick = { onQuickCommand("score.update", org.json.JSONObject().put("away_score", awayScore + 2)) },
+                                        contentPadding = PaddingValues(2.dp),
+                                        modifier = Modifier.weight(0.8f).height(30.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D))
+                                    ) { Text("Г+2", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                                    Button(
+                                        onClick = { onQuickCommand("score.update", org.json.JSONObject().put("away_score", awayScore + 3)) },
+                                        contentPadding = PaddingValues(2.dp),
+                                        modifier = Modifier.weight(0.8f).height(30.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF166534))
+                                    ) { Text("Г+3", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                                }
+                            } else if (activePluginId in setOf("volleyball", "table_tennis", "tennis")) {
+                                Button(
+                                    onClick = { serveIsHome = !serveIsHome },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier.fillMaxWidth().height(28.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xB3000000))
+                                ) {
+                                    Text(
+                                        if (serveIsHome) "● ПОДАЧА: ДОМ" else "ПОДАЧА: ГОСТЬ ●",
+                                        color = Color(0xFFFACC15),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1
+                                    )
+                                }
+                            } else if (activePluginId in setOf("chess", "checkers", "go")) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                ) {
+                                    if (boardSummaries.isEmpty()) {
+                                        Text(
+                                            "Нет активных досок (/api/plugins/board/state?game=$activePluginId)",
+                                            color = Color.White.copy(alpha = 0.7f),
+                                            fontSize = 9.5.sp,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                        )
+                                    } else {
+                                        boardSummaries.forEach { (id, evalCp, autoPgm) ->
+                                            Text(
+                                                text = "${if (autoPgm) "🔥 " else ""}$id · ${evalCp}cp",
+                                                color = Color.White,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .background(
+                                                        if (autoPgm) Color(0xE69333EA) else Color(0x99000000),
+                                                        RoundedCornerShape(8.dp)
+                                                    )
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2194,16 +2393,18 @@ private fun MixCamScreen(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 val sNum = (slot.toIntOrNull() ?: 3).coerceIn(1, 9)
-                                onQuickCommand("score.update", org.json.JSONObject().put("home_score", homeScore + 1))
+                                if (activePlugin.addsScore) {
+                                    onQuickCommand("score.update", org.json.JSONObject().put("home_score", homeScore + 1))
+                                }
                                 onQuickCommand(
                                     "replay.trigger",
                                     org.json.JSONObject()
                                         .put("slot", sNum)
-                                        .put("window_sec", 12)
+                                        .put("window_sec", activePlugin.windowSec)
                                         .put("aspect", "16:9")
-                                        .put("tag", "GOAL")
+                                        .put("tag", activePlugin.tag)
                                 )
-                                lastSavedText = "ГОЛ + повтор 12с"
+                                lastSavedText = "${activePlugin.name}: ${activePlugin.heroLabel}"
                                 goalFlash = true
                             },
                             contentPadding = PaddingValues(2.dp),
@@ -2211,7 +2412,7 @@ private fun MixCamScreen(
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xE69333EA))
                         ) {
-                            Text("ГОЛ+12с", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                            Text(activePlugin.heroLabel, color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Black, maxLines = 1)
                         }
                     }
                 }

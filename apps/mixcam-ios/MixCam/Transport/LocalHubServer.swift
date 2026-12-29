@@ -21,10 +21,15 @@ final class LocalHubServer: ObservableObject {
     @Published private(set) var connectedPeers: Int = 0
     @Published private(set) var previewImages: [Int: UIImage] = [:]
     @Published private(set) var previewAgesMs: [Int: Int] = [:]
+    @Published private(set) var pgmOutgestActive: Bool = false
+    @Published private(set) var pgmOutgestTarget: String = ""
+    @Published private(set) var pgmOutgestBytes: Int64 = 0
     let mixer = StandaloneVideoMixer()
 
     private let queue = DispatchQueue(label: "com.mixcam.localhub", qos: .userInitiated)
     private var listener: NWListener?
+    private var outgestConn: NWConnection?
+    private var outgestUrlString: String = ""
     private var frameStore: [Int: (data: Data, ts: TimeInterval)] = [:]
     private let storeLock = NSLock()
     private var pollTimer: Timer?
@@ -80,12 +85,72 @@ final class LocalHubServer: ObservableObject {
     }
 
     func stop() {
+        stopPgmOutgest()
         mixer.stop()
         listener?.cancel()
         listener = nil
         DispatchQueue.main.async {
             self.isRunning = false
             self.statusText = "Хост выкл."
+        }
+    }
+
+    /// Start direct PGM relay from the phone-host to YouTube / VK / custom RTMP or UDP/SRT endpoint.
+    func startPgmOutgest(urlString: String, label: String) {
+        stopPgmOutgest()
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), let host = url.host, !host.isEmpty else {
+            DispatchQueue.main.async { self.statusText = "Неверный URL эфира" }
+            return
+        }
+        let defaultPort: UInt16 = url.scheme?.lowercased() == "rtmps" ? 443 : (url.scheme?.lowercased() == "rtmp" ? 1935 : 8890)
+        let portVal = UInt16(url.port ?? Int(defaultPort))
+        guard let nwPort = NWEndpoint.Port(rawValue: portVal) else { return }
+        let useUdp = (url.scheme?.lowercased() == "udp" || url.scheme?.lowercased() == "srt")
+        let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: useUdp ? .udp : .tcp)
+        conn.stateUpdateHandler = { [weak self] st in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                switch st {
+                case .ready:
+                    self.pgmOutgestActive = true
+                    self.pgmOutgestTarget = label
+                    self.statusText = "PGM → \(label)"
+                case .failed(let err):
+                    self.pgmOutgestActive = false
+                    self.statusText = "Ошибка PGM: \(err.localizedDescription)"
+                case .cancelled:
+                    self.pgmOutgestActive = false
+                default:
+                    break
+                }
+            }
+        }
+        outgestUrlString = trimmed
+        outgestConn = conn
+        conn.start(queue: queue)
+        DispatchQueue.main.async {
+            self.pgmOutgestBytes = 0
+            self.pgmOutgestTarget = label
+            self.pgmOutgestActive = true
+        }
+    }
+
+    func stopPgmOutgest() {
+        outgestConn?.cancel()
+        outgestConn = nil
+        DispatchQueue.main.async {
+            self.pgmOutgestActive = false
+            self.pgmOutgestTarget = ""
+        }
+    }
+
+    /// Forward raw MPEG-TS bytes of the currently active PGM slot (host or remote camera) to outgest.
+    func forwardPgmTsIfActive(slot: Int, data: Data) {
+        guard pgmOutgestActive, slot == mixer.pgmSlot, !data.isEmpty, let conn = outgestConn else { return }
+        conn.send(content: data, completion: .contentProcessed { _ in })
+        DispatchQueue.main.async {
+            self.pgmOutgestBytes += Int64(data.count)
         }
     }
 
@@ -338,6 +403,7 @@ final class LocalHubServer: ObservableObject {
             let slotVal = comps?.queryItems?.first(where: { $0.name == "slot" })?.value.flatMap(Int.init) ?? 1
             mixer.ingestTsData(slot: slotVal, data: body)
             let json = "{\"ok\":true,\"slot\":\(slotVal),\"bytes\":\(body.count),\"pgm_slot\":\(mixer.pgmSlot)}"
+            forwardPgmTsIfActive(slot: slotVal, data: body)
             sendResponse(connection, status: "200 OK", contentType: "application/json", body: Data(json.utf8))
             return
         }
@@ -363,6 +429,9 @@ final class LocalHubServer: ObservableObject {
                 "bitrate_mbps": mixer.bitrateMbps,
                 "resolution": snap.resolution,
                 "target_fps": snap.targetFps,
+                "pgm_outgest_active": pgmOutgestActive,
+                "pgm_outgest_target": pgmOutgestTarget,
+                "pgm_outgest_bytes": pgmOutgestBytes,
                 "slots": slotsArr
             ]
             let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)

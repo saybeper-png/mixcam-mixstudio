@@ -94,6 +94,27 @@ private func fmtDuration(_ sec: Int) -> String {
     return String(format: "%02d:%02d", m, r)
 }
 
+private struct MixCamPluginProfile: Identifiable {
+    let id: String
+    let name: String
+    let heroLabel: String
+    let windowSec: Int
+    let tag: String
+    let addsScore: Bool
+
+    static let all: [MixCamPluginProfile] = [
+        .init(id: "futsal", name: "⚽ Футзал", heroLabel: "ГОЛ+12с", windowSec: 12, tag: "GOAL", addsScore: true),
+        .init(id: "football", name: "⚽ Футбол", heroLabel: "ГОЛ+12с", windowSec: 12, tag: "GOAL", addsScore: true),
+        .init(id: "basketball", name: "🏀 Баскетбол", heroLabel: "ДАНК+10с", windowSec: 10, tag: "HIGHLIGHT", addsScore: true),
+        .init(id: "volleyball", name: "🏐 Волейбол", heroLabel: "РОЗ.+10с", windowSec: 10, tag: "RALLY", addsScore: true),
+        .init(id: "table_tennis", name: "🏓 Наст. теннис", heroLabel: "ОЧКО+8с", windowSec: 8, tag: "POINT", addsScore: true),
+        .init(id: "tennis", name: "🎾 Б. теннис", heroLabel: "ЭЙС+10с", windowSec: 10, tag: "ACE", addsScore: true),
+        .init(id: "chess", name: "♟ Шахматы 50", heroLabel: "ЗЕВОК+12с", windowSec: 12, tag: "BLUNDER", addsScore: false),
+        .init(id: "checkers", name: "⛀ Шашки 50", heroLabel: "УДАР+10с", windowSec: 10, tag: "CAPTURE", addsScore: false),
+        .init(id: "go", name: "⚫⚪ Го 50", heroLabel: "КО+12с", windowSec: 12, tag: "KO_FIGHT", addsScore: false)
+    ]
+}
+
 private struct ProHudButton: View {
     let icon: String
     let title: String
@@ -165,11 +186,23 @@ struct ContentView: View {
     @State private var showConnectSheet = false
     @State private var showStudioSheet = false
     @State private var showRecordingsSheet = false
+    @State private var showInstantReplaySheet = false
+    @AppStorage("mixcam_outgest_preset") private var outgestPreset: String = "youtube"
+    @AppStorage("mixcam_outgest_url") private var outgestCustomUrl: String = ""
+    @AppStorage("mixcam_outgest_key") private var outgestKey: String = ""
     @State private var showQrScanner = false
     @State private var showGridGuides = false
     @State private var showMiniConsole = false
     @AppStorage("mixcam_app_mode") private var appMode: String = "hybrid"
     @AppStorage("mixcam_mixer_fps") private var mixerFps: Int = 60
+    @AppStorage("mixcam_active_plugin") private var activePluginId: String = "futsal"
+    private var activePlugin: MixCamPluginProfile {
+        MixCamPluginProfile.all.first { $0.id == activePluginId } ?? MixCamPluginProfile.all[0]
+    }
+    @State private var shotClockSec: Int = 24
+    @State private var shotClockRunning: Bool = false
+    @State private var serveIsHome: Bool = true
+    @State private var boardSummaries: [(id: String, evalCp: Double, autoPgm: Bool, clockSec: Int)] = []
     @State private var showManualWheel = false
     @State private var manualParam: String = "ev"
     @State private var manualEv: Double = 0.0
@@ -896,6 +929,14 @@ struct ContentView: View {
                                     }
                                     Button {
                                         Haptics.tap()
+                                        showInstantReplaySheet = true
+                                    } label: {
+                                        Label("Повтор", systemImage: "arrow.counterclockwise.circle.fill")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(.purple)
+                                    }
+                                    Button {
+                                        Haptics.tap()
                                         showRecordingsSheet = true
                                     } label: {
                                         Label("Записи", systemImage: "folder.fill")
@@ -994,17 +1035,19 @@ struct ContentView: View {
                                         ws.homeScore = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
                                     }
-                                    ProHudButton(icon: "bolt.circle.fill", title: "ГОЛ+12с", activeColor: .purple.opacity(0.88), compact: useCompactRows) {
+                                    ProHudButton(icon: "bolt.circle.fill", title: activePlugin.heroLabel, activeColor: .purple.opacity(0.88), compact: useCompactRows) {
                                         Haptics.heavy()
                                         goalFlash = true
                                         Task { @MainActor in
                                             try? await Task.sleep(for: .milliseconds(450))
                                             goalFlash = false
                                         }
-                                        let next = ws.homeScore + 1
-                                        ws.homeScore = next
-                                        ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
-                                        ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "GOAL"])
+                                        if activePlugin.addsScore {
+                                            let next = ws.homeScore + 1
+                                            ws.homeScore = next
+                                            ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
+                                        }
+                                        ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": activePlugin.windowSec, "aspect": "16:9", "tag": activePlugin.tag])
                                     }
                                     ProHudButton(icon: "soccerball.inverse", title: "ГОСТЬ +1 (\(ws.awayScore))", activeColor: .green.opacity(0.68), compact: useCompactRows) {
                                         Haptics.heavy()
@@ -1051,6 +1094,94 @@ struct ContentView: View {
                                     ProHudButton(icon: "clock.arrow.circlepath", title: "20с", activeColor: .purple.opacity(0.75), compact: useCompactRows) {
                                         Haptics.heavy()
                                         ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 20, "aspect": "16:9", "tag": "HIGHLIGHT"])
+                                    }
+                                }
+
+                                // Dynamic Plugin Row 4: Basketball (+2/+3 & 24s), Serve indicator, or Board-Games live list
+                                if activePluginId == "basketball" {
+                                    HStack(spacing: 5) {
+                                        ProHudButton(icon: "plus.circle.fill", title: "Д+2", activeColor: .orange.opacity(0.85), compact: true) {
+                                            Haptics.heavy()
+                                            let next = ws.homeScore + 2
+                                            ws.homeScore = next
+                                            ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
+                                        }
+                                        ProHudButton(icon: "plus.circle.fill", title: "Д+3", activeColor: .orange.opacity(0.95), compact: true) {
+                                            Haptics.heavy()
+                                            let next = ws.homeScore + 3
+                                            ws.homeScore = next
+                                            ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
+                                        }
+                                        Button {
+                                            Haptics.tap()
+                                            shotClockRunning.toggle()
+                                        } label: {
+                                            Text(shotClockRunning ? "⏸ \(shotClockSec)с" : "▶ \(shotClockSec)с")
+                                                .font(.system(size: 11, weight: .black, design: .monospaced))
+                                                .foregroundStyle(shotClockSec <= 5 ? .white : .black)
+                                                .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 28)
+                                                .background(shotClockSec <= 5 ? Color.red : Color.yellow, in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                        ProHudButton(icon: "arrow.counterclockwise", title: "24с", activeColor: .black.opacity(0.65), compact: true) {
+                                            Haptics.tap(); shotClockSec = 24
+                                        }
+                                        ProHudButton(icon: "arrow.counterclockwise", title: "14с", activeColor: .black.opacity(0.65), compact: true) {
+                                            Haptics.tap(); shotClockSec = 14
+                                        }
+                                        ProHudButton(icon: "plus.circle.fill", title: "Г+2", activeColor: .green.opacity(0.75), compact: true) {
+                                            Haptics.heavy()
+                                            let next = ws.awayScore + 2
+                                            ws.awayScore = next
+                                            ws.sendQuickCommand(type: "score.update", payload: ["away_score": next])
+                                        }
+                                        ProHudButton(icon: "plus.circle.fill", title: "Г+3", activeColor: .green.opacity(0.9), compact: true) {
+                                            Haptics.heavy()
+                                            let next = ws.awayScore + 3
+                                            ws.awayScore = next
+                                            ws.sendQuickCommand(type: "score.update", payload: ["away_score": next])
+                                        }
+                                    }
+                                } else if ["volleyball", "table_tennis", "tennis"].contains(activePluginId) {
+                                    HStack(spacing: 6) {
+                                        Button {
+                                            Haptics.tap()
+                                            serveIsHome.toggle()
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                Circle().fill(serveIsHome ? Color.yellow : Color.gray.opacity(0.35)).frame(width: 8, height: 8)
+                                                Text(serveIsHome ? "ПОДАЧА: ДОМ" : "ПОДАЧА: ГОСТЬ")
+                                                    .font(.system(size: 10, weight: .black))
+                                                    .foregroundStyle(.white)
+                                                Circle().fill(!serveIsHome ? Color.yellow : Color.gray.opacity(0.35)).frame(width: 8, height: 8)
+                                            }
+                                            .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 28)
+                                            .background(Color.black.opacity(0.55), in: Capsule())
+                                            .overlay(Capsule().stroke(Color.yellow.opacity(0.45), lineWidth: 1))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                } else if ["chess", "checkers", "go"].contains(activePluginId) {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 5) {
+                                            if boardSummaries.isEmpty {
+                                                Text("Нет активных досок (/api/plugins/board/state?game=\(activePluginId))")
+                                                    .font(.system(size: 9.5, weight: .bold))
+                                                    .foregroundStyle(.white.opacity(0.7))
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 4)
+                                            } else {
+                                                ForEach(boardSummaries, id: \.id) { b in
+                                                    Text("\(b.autoPgm ? "🔥 " : "")\(b.id) · \(Int(b.evalCp))cp · \(b.clockSec)с")
+                                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                                        .foregroundStyle(.white)
+                                                        .padding(.horizontal, 8)
+                                                        .padding(.vertical, 4)
+                                                        .background(b.autoPgm ? Color.purple.opacity(0.9) : Color.black.opacity(0.6), in: Capsule())
+                                                        .overlay(Capsule().stroke(b.autoPgm ? Color.yellow : Color.white.opacity(0.2), lineWidth: 1))
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1565,11 +1696,13 @@ struct ContentView: View {
                                         try? await Task.sleep(for: .milliseconds(450))
                                         goalFlash = false
                                     }
-                                    let next = ws.homeScore + 1
-                                    ws.homeScore = next
-                                    ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
-                                    ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "GOAL"])
-                                    hudToastText = "ГОЛ + повтор 12с"
+                                    if activePlugin.addsScore {
+                                        let next = ws.homeScore + 1
+                                        ws.homeScore = next
+                                        ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
+                                    }
+                                    ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": activePlugin.windowSec, "aspect": "16:9", "tag": activePlugin.tag])
+                                    hudToastText = "\(activePlugin.name): \(activePlugin.heroLabel)"
                                     Task { @MainActor in
                                         try? await Task.sleep(for: .seconds(2))
                                         hudToastText = nil
@@ -1578,7 +1711,7 @@ struct ContentView: View {
                                     VStack(spacing: 2) {
                                         Image(systemName: "bolt.circle.fill")
                                             .font(.system(size: 15, weight: .bold))
-                                        Text("ГОЛ+12с")
+                                        Text(activePlugin.heroLabel)
                                             .font(.system(size: 10, weight: .black))
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.6)
@@ -1633,6 +1766,29 @@ struct ContentView: View {
                     if bitrateHistory.count > 20 { bitrateHistory.removeFirst() }
                     rttHistory.append(max(0, ws.measuredRttMs))
                     if rttHistory.count > 20 { rttHistory.removeFirst() }
+                    if shotClockRunning && activePluginId == "basketball" {
+                        if shotClockSec > 0 { shotClockSec -= 1 }
+                        else { shotClockRunning = false; Haptics.heavy() }
+                    }
+                    if ["chess", "checkers", "go"].contains(activePluginId) {
+                        let scheme = ws.useTls ? "https" : "http"
+                        if let u = URL(string: "\(scheme)://\(ws.serverHost):\(ws.port)/api/plugins/board/state?game=\(activePluginId)") {
+                            URLSession.shared.dataTask(with: u) { data, _, _ in
+                                guard let data,
+                                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                                      let list = json["boards"] as? [[String: Any]] else { return }
+                                let parsed = list.prefix(8).map { item in
+                                    (
+                                        id: (item["board_id"] as? String) ?? "?",
+                                        evalCp: (item["eval_cp"] as? Double) ?? 0.0,
+                                        autoPgm: (item["auto_pgm_recommended"] as? Bool) ?? false,
+                                        clockSec: Int((item["clock_sec"] as? Double) ?? 0.0)
+                                    )
+                                }
+                                Task { @MainActor in boardSummaries = parsed }
+                            }.resume()
+                        }
+                    }
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
@@ -1729,6 +1885,9 @@ struct ContentView: View {
         .sheet(isPresented: $showRecordingsSheet) {
             RecordingsView()
         }
+        .sheet(isPresented: $showInstantReplaySheet) {
+            InstantReplaySheet(initialWindowSec: Double(activePlugin.windowSec))
+        }
         .sheet(isPresented: $showStudioSheet) {
             StudioSheetView(
                 serverHost: ws.serverHost,
@@ -1769,6 +1928,83 @@ struct ContentView: View {
                         } label: {
                             Label("🖥 Открыть ПК-версию (для iPad)", systemImage: "rectangle.on.rectangle")
                         }
+                    }
+                    Section("Прямой эфир PGM с хоста (YouTube / VK)") {
+                        Picker("Площадка", selection: $outgestPreset) {
+                            Text("YouTube").tag("youtube")
+                            Text("VK").tag("vk")
+                            Text("Свой URL").tag("custom")
+                        }
+                        .pickerStyle(.segmented)
+                        if outgestPreset == "custom" {
+                            TextField("rtmp:// / srt:// / udp:// URL", text: $outgestCustomUrl)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
+                        SecureField("Ключ трансляции (Stream Key)", text: $outgestKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button {
+                            Haptics.heavy()
+                            if localHub.pgmOutgestActive {
+                                localHub.stopPgmOutgest()
+                            } else {
+                                if !localHub.isRunning {
+                                    localHub.mixer.setTargetFps(mixerFps)
+                                    localHub.start(port: 8080)
+                                }
+                                let key = outgestKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let targetUrl: String
+                                let label: String
+                                switch outgestPreset {
+                                case "vk":
+                                    targetUrl = key.isEmpty ? "rtmp://ovsu.okcdn.ru/input" : "rtmp://ovsu.okcdn.ru/input/\(key)"
+                                    label = "VK"
+                                case "custom":
+                                    targetUrl = outgestCustomUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    label = "RTMP/SRT"
+                                default:
+                                    targetUrl = key.isEmpty ? "rtmp://a.rtmp.youtube.com/live2" : "rtmp://a.rtmp.youtube.com/live2/\(key)"
+                                    label = "YouTube"
+                                }
+                                localHub.startPgmOutgest(urlString: targetUrl, label: label)
+                            }
+                        } label: {
+                            Label(
+                                localHub.pgmOutgestActive ? "Остановить PGM-эфир (\(localHub.pgmOutgestTarget))" : "Запустить PGM-эфир без ПК",
+                                systemImage: localHub.pgmOutgestActive ? "stop.circle.fill" : "dot.radiowaves.left.and.right"
+                            )
+                            .foregroundStyle(localHub.pgmOutgestActive ? .red : .green)
+                        }
+                        if localHub.pgmOutgestActive {
+                            Text(String(format: "Передано PGM: %.2f МБ · слот К%d", Double(localHub.pgmOutgestBytes) / 1_048_576.0, localHub.pgmSlot))
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Section("Активный плагин (9 видов спорта и игр)") {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 6)], spacing: 6) {
+                            ForEach(MixCamPluginProfile.all) { p in
+                                let selected = (p.id == activePluginId)
+                                Button {
+                                    Haptics.tap()
+                                    activePluginId = p.id
+                                    hudToastText = "Плагин: \(p.name) (\(p.heroLabel))"
+                                } label: {
+                                    Text(p.name)
+                                        .font(.system(size: 11, weight: .bold))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.7)
+                                        .frame(maxWidth: .infinity, minHeight: 32)
+                                        .background(selected ? Color.purple : Color.secondary.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
+                                        .foregroundStyle(selected ? .white : .primary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        Text("Кнопка быстрого повтора и тег события меняются автоматически под выбранную дисциплину: сейчас \(activePlugin.heroLabel).")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
                     Section("Оптимизация под iPhone 16e (A18)") {
                         Button {
