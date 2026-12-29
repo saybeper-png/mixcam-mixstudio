@@ -90,7 +90,7 @@ private final class CapturePipelineState: @unchecked Sendable {
     func shouldEmitThumbnail(nowNs: UInt64) -> ((Data) -> Void)? {
         lock.withLock {
             guard let cb = _onThumb else { return nil }
-            if _lastThumbNs != 0 && (nowNs &- _lastThumbNs) < 1_500_000_000 {
+            if _lastThumbNs != 0 && (nowNs &- _lastThumbNs) < 100_000_000 { // ~10 fps smooth proxy
                 return nil
             }
             _lastThumbNs = nowNs
@@ -103,10 +103,10 @@ private final class CapturePipelineState: @unchecked Sendable {
         let ci = CIImage(cvPixelBuffer: pb)
         let extent = ci.extent
         guard extent.width > 0 && extent.height > 0 else { return nil }
-        let scale = min(1.0, 240.0 / max(extent.width, extent.height))
+        let scale = min(1.0, 320.0 / max(extent.width, extent.height))
         let scaled = ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         guard let cg = _ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
-        return UIImage(cgImage: cg).jpegData(compressionQuality: 0.45)
+        return UIImage(cgImage: cg).jpegData(compressionQuality: 0.38)
     }
 
     var isStreaming: Bool {
@@ -159,7 +159,18 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var isRecording = false
     @Published var isStreaming = false
     @Published var targetFPS: Int32 = 60
-    @Published var tallyState: TallyState = .off
+    @Published var tallyState: TallyState = .off {
+        didSet {
+            if tallyState != oldValue && isStreaming {
+                let targetBps = (tallyState == .pgm) ? 5_500_000 : 600_000
+                videoEncoder.updateBitrate(bps: targetBps)
+                currentBitrateMbps = Double(targetBps) / 1_000_000.0
+                srtStatusMessage = (tallyState == .pgm)
+                    ? "SRT PGM HIGH: 5.5 Mbps"
+                    : "SRT PROXY: 0.6 Mbps"
+            }
+        }
+    }
     @Published var isOledLockMode = false
     @Published var isAeAfLocked = false
     @Published var isAutoFocusEnabled = true

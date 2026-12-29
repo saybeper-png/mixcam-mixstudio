@@ -143,7 +143,7 @@ final class LocalHubServer: ObservableObject {
     }
 
     /// Poll a remote PC Control Plane OR another Phone-as-Host for K1..K4 thumbnails.
-    func startThumbnailPolling(baseURL: String, interval: TimeInterval = 1.6) {
+    func startThumbnailPolling(baseURL: String, interval: TimeInterval = 0.14) {
         stopThumbnailPolling()
         let trimmed = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard !trimmed.isEmpty else { return }

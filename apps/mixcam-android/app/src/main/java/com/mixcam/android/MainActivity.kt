@@ -224,6 +224,7 @@ class MainActivity : ComponentActivity() {
             onTallyChanged = { state, lock ->
                 runOnUiThread {
                     tallyState = state
+                    captureService?.applyTallyBitrate(state)
                     applyOledLock(lock)
                 }
             }
@@ -379,7 +380,7 @@ class MainActivity : ComponentActivity() {
                                 PixelCopy.request(surf, bmp, { copyRes ->
                                     if (copyRes == PixelCopy.SUCCESS) {
                                         val baos = java.io.ByteArrayOutputStream()
-                                        bmp.compress(Bitmap.CompressFormat.JPEG, 45, baos)
+                                        bmp.compress(Bitmap.CompressFormat.JPEG, 38, baos)
                                         callback(baos.toByteArray())
                                     }
                                     bmp.recycle()
@@ -700,18 +701,18 @@ private fun MixCamScreen(
                     }
                 }
             }
-            delay(1600L)
+            delay(150L)
         }
     }
 
-    // Periodically capture lightweight 240x135 JPEG thumbnail from live SurfaceView and send to Host/PC
+    // Periodically capture lightweight 240x135 JPEG proxy frame (~6-7 fps) from live SurfaceView and send to Host/PC
     LaunchedEffect(pipelineRunning, hostRunning, host, port, useTls, slot) {
         if (!pipelineRunning) return@LaunchedEffect
         val slotNum = (slot.toIntOrNull() ?: 3).coerceIn(1, 9)
         val scheme = if (useTls) "https" else "http"
         val uploadUrl = "$scheme://${host.trim()}:${port.trim()}/api/preview/frame?slot=$slotNum"
         while (true) {
-            delay(1600L)
+            delay(150L)
             onCapturePreviewThumb { jpeg ->
                 if (hostRunning) {
                     onStoreHostFrame(slotNum, jpeg)

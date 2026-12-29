@@ -141,6 +141,20 @@ class CameraCaptureService : Service() {
 
     fun applyRemoteControl(param: String, value: Double) = cameraController.applyRemoteControl(param, value)
 
+    /**
+     * Tally-driven proxy/high bitrate switching:
+     * - PGM -> 5.5 Mbps (full broadcast quality)
+     * - PVW / OFF -> 0.6 Mbps (low Wi-Fi load proxy while local fMP4 stays full 1080p60)
+     */
+    fun applyTallyBitrate(tallyState: String) {
+        if (!isStreaming) return
+        val targetBps = if (tallyState == "PGM") 5_500_000 else 600_000
+        encoder.updateBitrate(targetBps)
+        updateStatus(
+            if (tallyState == "PGM") "SRT PGM HIGH: 5.5 Mbps" else "SRT PROXY: 0.6 Mbps"
+        )
+    }
+
     fun startRecording(matchId: String?) {
         val mId = matchId ?: "local_match"
         recorder.start(mId, "00:00:00:00")
