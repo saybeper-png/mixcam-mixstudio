@@ -2029,40 +2029,31 @@ private fun MixCamScreen(
                         ) {
                             Text("Пульт", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(38.dp)
-                                .background(
-                                    if (isRecording) Color(0xFFDC2626) else Color(0xB3000000),
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .combinedClickable(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        if (isRecording) lastSavedText = "Удерживайте СТОП* для остановки записи"
-                                        else onToggleRecord()
-                                    },
-                                    onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onToggleRecord()
-                                    }
-                                )
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showRecordingsDialog = true
+                            },
+                            contentPadding = PaddingValues(2.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xB3000000))
                         ) {
-                            Text(
-                                text = if (isRecording) "СТОП*" else "REC",
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
+                            Text("Записи", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                         Button(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onQuickAction("score.update", "{\"home_score\":${homeScore + 1}}")
-                                onQuickAction("replay.trigger", "{\"slot\":$slot,\"window_sec\":12,\"aspect\":\"16:9\",\"tag\":\"GOAL\"}")
+                                val sNum = (slot.toIntOrNull() ?: 3).coerceIn(1, 9)
+                                onQuickCommand("score.update", org.json.JSONObject().put("home_score", homeScore + 1))
+                                onQuickCommand(
+                                    "replay.trigger",
+                                    org.json.JSONObject()
+                                        .put("slot", sNum)
+                                        .put("window_sec", 12)
+                                        .put("aspect", "16:9")
+                                        .put("tag", "GOAL")
+                                )
                                 lastSavedText = "ГОЛ + повтор 12с"
                             },
                             contentPadding = PaddingValues(2.dp),
