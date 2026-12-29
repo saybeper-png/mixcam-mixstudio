@@ -1347,13 +1347,24 @@ struct ContentView: View {
                         }
                     }
                     Section("Обновление MixCam") {
+                        let installedVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.0"
+                        let installedBuild = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
+                        HStack {
+                            Text("Установлена")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("v\(installedVer) (build \(installedBuild))")
+                                .font(.caption.monospaced().bold())
+                                .foregroundStyle(.white)
+                        }
                         Button("↻ Проверить новую версию на GitHub") {
                             checkLatestRelease()
                         }
                         if let ver = latestVersionText {
                             Text(ver)
                                 .font(.caption.monospaced())
-                                .foregroundStyle(.green)
+                                .foregroundStyle(ver.contains("доступно") ? .orange : .green)
                         }
                         if let dl = latestDownloadUrl {
                             Link("⬇ Скачать свежий MixCam-unsigned.ipa", destination: dl)
@@ -1401,8 +1412,10 @@ struct ContentView: View {
                 return
             }
             let dlStr = latest["downloadURL"] as? String
+            let installedVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.0"
+            let suffix = (v == installedVer) ? " · актуальна ✓" : " · доступно обновление ↑"
             Task { @MainActor in
-                self.latestVersionText = "Последняя на GitHub: v\(v)"
+                self.latestVersionText = "Последняя на GitHub: v\(v)\(suffix)"
                 if let dlStr { self.latestDownloadUrl = URL(string: dlStr) }
             }
         }.resume()

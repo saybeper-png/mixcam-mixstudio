@@ -1188,6 +1188,14 @@ private fun MixCamScreen(
                                 color = Color.LightGray,
                                 fontSize = 11.sp
                             )
+                            val pkgInfo = remember {
+                                runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+                            }
+                            Text(
+                                text = "Установлена: v${pkgInfo?.versionName ?: "1.5.0"} (build ${pkgInfo?.longVersionCode ?: 1L})",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 10.sp
+                            )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedTextField(
                                     value = host,

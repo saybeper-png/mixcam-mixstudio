@@ -203,6 +203,8 @@ jobs:
             build
           mkdir -p build/Payload
           cp -R build/DerivedData/Build/Products/Release-iphoneos/MixCam.app build/Payload/
+          plutil -replace CFBundleShortVersionString -string "1.5.${GITHUB_RUN_NUMBER}" build/Payload/MixCam.app/Info.plist
+          plutil -replace CFBundleVersion -string "${GITHUB_RUN_NUMBER}" build/Payload/MixCam.app/Info.plist
           plutil -p build/Payload/MixCam.app/Info.plist | grep -q NSCameraUsageDescription
           plutil -p build/Payload/MixCam.app/Info.plist | grep -q NSMicrophoneUsageDescription
           plutil -p build/Payload/MixCam.app/Info.plist | grep -q NSLocalNetworkUsageDescription
