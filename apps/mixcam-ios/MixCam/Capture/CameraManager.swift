@@ -30,11 +30,35 @@ private final class CapturePipelineState: @unchecked Sendable {
     private var _fpsDrop: Double = 0.0
     private var _lastThumbNs: UInt64 = 0
     private var _lastScopeNs: UInt64 = 0
+    private var _lastAiNs: UInt64 = 0
     private var _scopeEnabled: Bool = false
+    private var _aiEnabled: Bool = false
     private let _ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private let _scopeFilter = ScopeOverlayFilter()
+    private let _visionTracker = VisionBallTracker()
     private var _onThumb: ((Data) -> Void)?
     private var _onScopeImage: ((UIImage?) -> Void)?
+    private var _onAiTarget: (@Sendable (VisionTargetResult) -> Void)?
+
+    func setAiConfig(enabled: Bool, cb: (@Sendable (VisionTargetResult) -> Void)?) {
+        lock.withLock {
+            _aiEnabled = enabled
+            _onAiTarget = cb
+        }
+    }
+
+    func processAiIfDue(nowNs: UInt64, sampleBuffer: CMSampleBuffer) {
+        let cb: (@Sendable (VisionTargetResult) -> Void)? = lock.withLock {
+            guard _aiEnabled, let targetCb = _onAiTarget else { return nil }
+            if _lastAiNs != 0 && (nowNs &- _lastAiNs) < 66_000_000 { // ~15 fps on Neural Engine
+                return nil
+            }
+            _lastAiNs = nowNs
+            return targetCb
+        }
+        guard let cb, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        _visionTracker.processFrame(pixelBuffer: pb, completion: cb)
+    }
 
     func setThumbnailCallback(_ cb: ((Data) -> Void)?) {
         lock.withLock { _onThumb = cb }
@@ -152,6 +176,22 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var thermalWireState: String = "nominal"
     @Published var estimatedTempC: Double = 34.0
     @Published var scopeOverlayImage: UIImage?
+    @Published var aiDetectedCount: Int = 0
+    @Published var aiTrackingSource: String = "idle"
+
+    func setAiTrackingEnabled(_ enabled: Bool, onTarget: @escaping @Sendable (VisionTargetResult) -> Void) {
+        pipelineState.setAiConfig(enabled: enabled) { [weak self] res in
+            Task { @MainActor [weak self] in
+                self?.aiDetectedCount = res.detectedCount
+                self?.aiTrackingSource = res.source
+            }
+            onTarget(res)
+        }
+        if !enabled {
+            aiDetectedCount = 0
+            aiTrackingSource = "idle"
+        }
+    }
 
     func setScopeOverlayEnabled(_ enabled: Bool) {
         pipelineState.setScopeConfig(enabled: enabled) { [weak self] img in
@@ -751,6 +791,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapture
             if let scopeCb = pipelineState.shouldEmitScope(nowNs: nowNs) {
                 scopeCb(pipelineState.renderScope(from: sampleBuffer))
             }
+            pipelineState.processAiIfDue(nowNs: nowNs, sampleBuffer: sampleBuffer)
         } else if mediaType == kCMMediaType_Audio {
             if let block = CMSampleBufferGetDataBuffer(sampleBuffer) {
                 var totalLen = 0

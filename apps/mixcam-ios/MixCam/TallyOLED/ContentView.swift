@@ -244,7 +244,8 @@ struct ContentView: View {
                     }
 
                     if showAiFraming {
-                        Text(String(format: "AI PTZ · %.1f× · %@ (v=%.2f)", aiFrameState.targetZoom, aiFrameState.modeLabel, aiFrameState.ballSpeed))
+                        let srcTag = camera.aiDetectedCount > 0 ? "\(camera.aiTrackingSource):\(camera.aiDetectedCount)" : "демо"
+                        Text(String(format: "AI PTZ · %.1f× · %@ · %@ (v=%.2f)", aiFrameState.targetZoom, aiFrameState.modeLabel, srcTag, aiFrameState.ballSpeed))
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 8)
@@ -372,7 +373,9 @@ struct ContentView: View {
                             .task {
                                 aiController.reset()
                                 while !Task.isCancelled && showAiFraming {
-                                    aiFrameState = aiController.stepDemo(dt: 0.08)
+                                    if camera.aiDetectedCount == 0 {
+                                        aiFrameState = aiController.stepDemo(dt: 0.08)
+                                    }
                                     try? await Task.sleep(for: .milliseconds(80))
                                 }
                             }
@@ -590,7 +593,8 @@ struct ContentView: View {
                     }
 
                     if showAiFraming {
-                        Text(String(format: "AI PTZ · %.1f× · %@ (v=%.2f)", aiFrameState.targetZoom, aiFrameState.modeLabel, aiFrameState.ballSpeed))
+                        let srcTag = camera.aiDetectedCount > 0 ? "\(camera.aiTrackingSource):\(camera.aiDetectedCount)" : "демо"
+                        Text(String(format: "AI PTZ · %.1f× · %@ · %@ (v=%.2f)", aiFrameState.targetZoom, aiFrameState.modeLabel, srcTag, aiFrameState.ballSpeed))
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 8)
@@ -901,7 +905,21 @@ struct ContentView: View {
                             }
                             Button {
                                 Haptics.tap()
-                                withAnimation(.easeOut(duration: 0.2)) { showAiFraming.toggle() }
+                                let next = !showAiFraming
+                                withAnimation(.easeOut(duration: 0.2)) { showAiFraming = next }
+                                if next {
+                                    aiController.reset()
+                                    camera.setAiTrackingEnabled(true) { res in
+                                        if res.detectedCount > 0 {
+                                            let st = aiController.update(targetX: res.centerX, targetY: res.centerY, dt: 0.066)
+                                            Task { @MainActor in
+                                                aiFrameState = st
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    camera.setAiTrackingEnabled(false) { _ in }
+                                }
                             } label: {
                                 Text("AI")
                                     .font(.system(size: 9.5, weight: .black))
@@ -1168,6 +1186,28 @@ struct ContentView: View {
         .onDisappear {
             localHub.stopThumbnailPolling()
             camera.setPreviewThumbnailHandler(nil)
+            camera.setAiTrackingEnabled(false) { _ in }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mixCamActionGoalReplay)) { _ in
+            Haptics.heavy()
+            let next = ws.homeScore + 1
+            ws.homeScore = next
+            ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
+            ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "GOAL"])
+            hudToastText = "Action Button: ГОЛ + повтор 12с"
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                hudToastText = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mixCamActionToggleRec)) { _ in
+            Haptics.heavy()
+            if camera.isRecording { camera.stopRecording() }
+            else { camera.startRecording(matchId: camera.currentMatchId) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mixCamActionToggleAiPtz)) { _ in
+            Haptics.tap()
+            showAiFraming.toggle()
         }
         .sheet(isPresented: $showRecordingsSheet) {
             RecordingsView()
@@ -1212,6 +1252,24 @@ struct ContentView: View {
                         } label: {
                             Label("🖥 Открыть ПК-версию (для iPad)", systemImage: "rectangle.on.rectangle")
                         }
+                    }
+                    Section("Оптимизация под iPhone 16e (A18)") {
+                        Button {
+                            Haptics.tap()
+                            useHevc = true
+                            mixerFps = 60
+                            localHub.mixer.setTargetFps(60)
+                            camera.setAutoFocusEnabled(true)
+                            aiController.maxZoom = 2.0
+                            hudToastText = "Профиль iPhone 16e: HEVC · 1080p60 · 1×/2×"
+                            showConnectSheet = false
+                        } label: {
+                            Label("Применить профиль iPhone 16e (A18)", systemImage: "bolt.shield.fill")
+                                .foregroundStyle(.green)
+                        }
+                        Text("Ставит HEVC 1080p60 (меньше нагрев и вдвое ниже трафик), AF авто и ограничивает AI PTZ по 48 МП Fusion-кропу (1.0×–2.0×). Для Action Button в Настройках iOS выберите «Быстрые команды → MixCam».")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
                     Section("Автономный режим (Телефон = сервер)") {
                         Toggle("Режим хоста без ПК (порт 8080)", isOn: Binding(
