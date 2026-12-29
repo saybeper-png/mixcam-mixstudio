@@ -582,7 +582,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 private data class MixCamPluginProfile(
     val id: String,
     val name: String,
@@ -604,6 +603,7 @@ private val ALL_PLUGIN_PROFILES = listOf(
     MixCamPluginProfile("go", "⚫⚪ Го 50", "КО+12с", 12, "KO_FIGHT", false)
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MixCamScreen(
     tallyState: String,
