@@ -137,6 +137,8 @@ class CameraCaptureService : Service() {
 
     fun toggleAutoFocus(): Boolean = cameraController.toggleAutoFocus()
 
+    fun focusAtPoint(normX: Float, normY: Float) = cameraController.focusAtPoint(normX, normY)
+
     fun toggleCameraFacing(): Boolean = cameraController.toggleCameraFacing()
 
     fun applyRemoteControl(param: String, value: Double) = cameraController.applyRemoteControl(param, value)

@@ -7,8 +7,10 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.MeteringRectangle
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Range
@@ -179,6 +181,43 @@ class Camera2CfrController(private val context: Context) {
         if (isAutoFocusEnabled) isAeAfLocked = false
         applyRepeatingRequest()
         return isAutoFocusEnabled
+    }
+
+    fun focusAtPoint(normX: Float, normY: Float) {
+        val camera = cameraDevice ?: return
+        val session = captureSession ?: return
+        val id = camera.id
+        try {
+            val chars = cameraManager.getCameraCharacteristics(id)
+            val sensorRect = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
+            val cx = (normX.coerceIn(0.05f, 0.95f) * sensorRect.width()).toInt()
+            val cy = (normY.coerceIn(0.05f, 0.95f) * sensorRect.height()).toInt()
+            val halfW = (sensorRect.width() * 0.08f).toInt().coerceAtLeast(32)
+            val halfH = (sensorRect.height() * 0.08f).toInt().coerceAtLeast(32)
+            val left = (cx - halfW).coerceIn(0, sensorRect.width() - halfW)
+            val top = (cy - halfH).coerceIn(0, sensorRect.height() - halfH)
+            val right = (cx + halfW).coerceIn(left + 1, sensorRect.width())
+            val bottom = (cy + halfH).coerceIn(top + 1, sensorRect.height())
+            val metering = arrayOf(MeteringRectangle(left, top, right - left, bottom - top, MeteringRectangle.METERING_WEIGHT_MAX))
+
+            isAutoFocusEnabled = true
+            isAeAfLocked = false
+            val triggerBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                outputSurfaces.forEach { addTarget(it) }
+                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, lockedRange)
+                set(CaptureRequest.CONTROL_AF_REGIONS, metering)
+                set(CaptureRequest.CONTROL_AE_REGIONS, metering)
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    set(CaptureRequest.CONTROL_ZOOM_RATIO, remoteZoomRatio)
+                }
+            }
+            session.capture(triggerBuilder.build(), captureCallback, handler)
+            applyRepeatingRequest()
+        } catch (_: Exception) {
+            // Device may not support AF regions
+        }
     }
 
     fun toggleCameraFacing(): Boolean {

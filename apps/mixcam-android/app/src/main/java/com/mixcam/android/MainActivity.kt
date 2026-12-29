@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.hardware.Sensor
@@ -18,6 +19,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.IBinder
 import android.provider.MediaStore
+import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.ScaleGestureDetector
 import android.view.Surface
@@ -76,6 +78,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -372,6 +375,11 @@ class MainActivity : ComponentActivity() {
                         aeAfLocked = if (autoFocusEnabled) false else aeAfLocked
                         statusText = if (autoFocusEnabled) "Фокус: AF авто" else "Фокус: MF ручной"
                     },
+                    onTapToFocus = { nx, ny ->
+                        captureService?.focusAtPoint(nx, ny)
+                        autoFocusEnabled = true
+                        aeAfLocked = false
+                    },
                     onCapturePreviewThumb = { callback ->
                         val surf = previewSurface
                         if (surf != null && surf.isValid) {
@@ -577,6 +585,7 @@ private fun MixCamScreen(
     onToggleCameraFacing: () -> Unit,
     autoFocusEnabled: Boolean,
     onToggleAutoFocus: () -> Unit,
+    onTapToFocus: (Float, Float) -> Unit,
     onCapturePreviewThumb: ((ByteArray) -> Unit) -> Unit,
     onStoreHostFrame: (Int, ByteArray) -> Unit,
     chatMessages: List<String>,
@@ -650,6 +659,15 @@ private fun MixCamScreen(
     var miniTransition by remember { mutableStateOf("CUT") }
     var recElapsedSec by remember { mutableStateOf(0) }
     var lastSavedText by remember { mutableStateOf<String?>(null) }
+    var focusPoint by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    LaunchedEffect(focusPoint) {
+        if (focusPoint != null) {
+            kotlinx.coroutines.delay(1400)
+            focusPoint = null
+        }
+    }
 
     LaunchedEffect(appMode) {
         showMiniConsole = appMode != "camera"
@@ -828,11 +846,19 @@ private fun MixCamScreen(
                                 }
                             }
                         )
-                        setOnTouchListener { _, ev ->
+                        setOnTouchListener { v, ev ->
                             if (ev.pointerCount >= 2) {
                                 scaleDetector.onTouchEvent(ev)
                                 true
-                            } else false
+                            } else if (ev.action == MotionEvent.ACTION_UP && v.width > 0 && v.height > 0) {
+                                val nx = (ev.x / v.width.toFloat()).coerceIn(0f, 1f)
+                                val ny = (ev.y / v.height.toFloat()).coerceIn(0f, 1f)
+                                focusPoint = nx to ny
+                                onTapToFocus(nx, ny)
+                                true
+                            } else {
+                                true
+                            }
                         }
                         holder.addCallback(object : SurfaceHolder.Callback {
                             override fun surfaceCreated(holder: SurfaceHolder) = onPreviewSurfaceReady(holder.surface)
@@ -843,6 +869,24 @@ private fun MixCamScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
+            focusPoint?.let { (nx, ny) ->
+                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width * nx
+                    val cy = size.height * ny
+                    val boxSize = 72f
+                    drawRect(
+                        color = Color(0xFFFACC15),
+                        topLeft = androidx.compose.ui.geometry.Offset(cx - boxSize / 2f, cy - boxSize / 2f),
+                        size = androidx.compose.ui.geometry.Size(boxSize, boxSize),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.5f)
+                    )
+                    drawCircle(
+                        color = Color(0xFFFACC15),
+                        radius = 5f,
+                        center = androidx.compose.ui.geometry.Offset(cx, cy)
+                    )
+                }
+            }
             if (showAiFraming) {
                 androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
                     val fw = size.width / aiFrameState.targetZoom
@@ -1703,8 +1747,8 @@ private fun MixCamScreen(
                         }
                     }
 
-                    // Compact Main Dock (always readable, calm broadcast palette)
-                    Row(
+                    // Compact Main Dock: portrait only (in landscape, independent thumb rails take over)
+                    if (!isLandscape) Row(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -1825,6 +1869,208 @@ private fun MixCamScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B))
                         ) {
                             Text("☾", fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Independent full-height landscape thumb rails (zero collision with top telemetry or bottom dock)
+        if (!isOledLock && !hudHidden && isLandscape) {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            ) {
+                // Left rail: top = LIVE/STOP* + OLED, bottom = AE/AF + AI
+                Column(
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.width(64.dp).fillMaxSize()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(38.dp)
+                                .background(
+                                    if (pipelineRunning) Color(0xFFDC2626) else Color(0xB3000000),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (pipelineRunning) lastSavedText = "Удерживайте СТОП* для остановки эфира"
+                                        else onTogglePipeline()
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onTogglePipeline()
+                                    }
+                                )
+                        ) {
+                            Text(
+                                text = if (pipelineRunning) "СТОП*" else "LIVE",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                        Button(
+                            onClick = onToggleOled,
+                            contentPadding = PaddingValues(2.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xB3000000))
+                        ) {
+                            Text("OLED", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Button(
+                            onClick = onToggleAeAf,
+                            contentPadding = PaddingValues(2.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (aeAfLocked) Color(0xFFFACC15) else Color(0xB3000000)
+                            )
+                        ) {
+                            Text(
+                                if (aeAfLocked) "LOCK" else "AE/AF",
+                                color = if (aeAfLocked) Color.Black else Color.White,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showAiFraming = !showAiFraming
+                            },
+                            contentPadding = PaddingValues(2.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (showAiFraming) Color(0xFF22C55E) else Color(0xB3000000)
+                            )
+                        ) {
+                            Text(
+                                "AI",
+                                color = if (showAiFraming) Color.Black else Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // Right rail: top = Grid / Web / WS, bottom = Console / REC / GOAL+12s hero
+                Column(
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.width(70.dp).fillMaxSize()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Button(
+                            onClick = onToggleScopeGrid,
+                            contentPadding = PaddingValues(2.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (showScopeGrid) Color(0xFF15803D) else Color(0xB3000000)
+                            )
+                        ) {
+                            Text("Сетка", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        Button(
+                            onClick = { showStudioConsole = true },
+                            contentPadding = PaddingValues(2.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xB3000000))
+                        ) {
+                            Text("Настр.", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onToggleWs,
+                            contentPadding = PaddingValues(2.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (wsConnected) Color(0xFF15803D) else Color(0xFFFACC15)
+                            )
+                        ) {
+                            Text(
+                                if (wsConnected) "WS OK" else "WS",
+                                color = if (wsConnected) Color.White else Color.Black,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showMiniConsole = !showMiniConsole
+                            },
+                            contentPadding = PaddingValues(2.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (showMiniConsole) Color(0xFF15803D) else Color(0xB3000000)
+                            )
+                        ) {
+                            Text("Пульт", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(38.dp)
+                                .background(
+                                    if (isRecording) Color(0xFFDC2626) else Color(0xB3000000),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (isRecording) lastSavedText = "Удерживайте СТОП* для остановки записи"
+                                        else onToggleRecord()
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onToggleRecord()
+                                    }
+                                )
+                        ) {
+                            Text(
+                                text = if (isRecording) "СТОП*" else "REC",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onQuickAction("score.update", "{\"home_score\":${homeScore + 1}}")
+                                onQuickAction("replay.trigger", "{\"slot\":$slot,\"window_sec\":12,\"aspect\":\"16:9\",\"tag\":\"GOAL\"}")
+                                lastSavedText = "ГОЛ + повтор 12с"
+                            },
+                            contentPadding = PaddingValues(2.dp),
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xE69333EA))
+                        ) {
+                            Text("ГОЛ+12с", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black, maxLines = 1)
                         }
                     }
                 }

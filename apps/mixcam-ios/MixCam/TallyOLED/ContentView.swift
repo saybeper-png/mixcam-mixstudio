@@ -517,8 +517,11 @@ struct ContentView: View {
                                     }
                                     .onDisappear { recPulse = false }
                                 Text(fmtDuration(camera.recordingElapsedSec))
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(.white)
                             }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.black.opacity(0.6), in: Capsule())
                         }
                         Spacer(minLength: 4)
                         Button {
@@ -933,30 +936,32 @@ struct ContentView: View {
                                     .foregroundStyle(showZebraGuides ? .black : .white)
                                     .clipShape(Capsule())
                             }
-                            Button {
-                                Haptics.tap()
-                                let next = !showAiFraming
-                                withAnimation(.easeOut(duration: 0.2)) { showAiFraming = next }
-                                if next {
-                                    aiController.reset()
-                                    camera.setAiTrackingEnabled(true) { res in
-                                        if res.detectedCount > 0 {
-                                            let st = aiController.update(targetX: res.centerX, targetY: res.centerY, dt: 0.066)
-                                            Task { @MainActor in
-                                                aiFrameState = st
+                            if verticalSizeClass != .compact {
+                                Button {
+                                    Haptics.tap()
+                                    let next = !showAiFraming
+                                    withAnimation(.easeOut(duration: 0.2)) { showAiFraming = next }
+                                    if next {
+                                        aiController.reset()
+                                        camera.setAiTrackingEnabled(true) { res in
+                                            if res.detectedCount > 0 {
+                                                let st = aiController.update(targetX: res.centerX, targetY: res.centerY, dt: 0.066)
+                                                Task { @MainActor in
+                                                    aiFrameState = st
+                                                }
                                             }
                                         }
+                                    } else {
+                                        camera.setAiTrackingEnabled(false) { _ in }
                                     }
-                                } else {
-                                    camera.setAiTrackingEnabled(false) { _ in }
+                                } label: {
+                                    Text("AI")
+                                        .font(.system(size: 9.5, weight: .black))
+                                        .frame(minWidth: 30, minHeight: 30)
+                                        .background(showAiFraming ? AnyShapeStyle(Color.green) : AnyShapeStyle(.ultraThinMaterial))
+                                        .foregroundStyle(showAiFraming ? .black : .white)
+                                        .clipShape(Capsule())
                                 }
-                            } label: {
-                                Text("AI")
-                                    .font(.system(size: 9.5, weight: .black))
-                                    .frame(minWidth: 30, minHeight: 30)
-                                    .background(showAiFraming ? AnyShapeStyle(Color.green) : AnyShapeStyle(.ultraThinMaterial))
-                                    .foregroundStyle(showAiFraming ? .black : .white)
-                                    .clipShape(Capsule())
                             }
                             Button {
                                 Haptics.tap()
@@ -1495,6 +1500,8 @@ struct ContentView: View {
                             useHevc = true
                             mixerFps = 60
                             localHub.mixer.setTargetFps(60)
+                            camera.targetFPS = 60
+                            camera.requestAndStart(fps: 60)
                             camera.setAutoFocusEnabled(true)
                             aiController.maxZoom = 2.0
                             hudToastText = "Профиль iPhone 16e: HEVC · 1080p60 · 1×/2×"
