@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import Combine
 import CoreImage
+import Darwin
 import Foundation
 import UIKit
 
@@ -186,7 +187,9 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var thermalLabel: String = "Норма"
     @Published var thermalWireState: String = "nominal"
     @Published var estimatedTempC: Double = 34.0
+    @Published var cpuUsagePercent: Double = 0.0
     @Published var scopeOverlayImage: UIImage?
+    private var cpuTimer: Timer?
     @Published var aiDetectedCount: Int = 0
     @Published var aiTrackingSource: String = "idle"
 
@@ -744,6 +747,44 @@ final class CameraManager: NSObject, ObservableObject {
         observers.append(nc.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.updateThermal() }
         })
+        startCpuMonitor()
+    }
+
+    private func startCpuMonitor() {
+        cpuTimer?.invalidate()
+        cpuTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            let pct = Self.sampleProcessCpuPercent()
+            Task { @MainActor [weak self] in
+                self?.cpuUsagePercent = pct
+            }
+        }
+    }
+
+    private static func sampleProcessCpuPercent() -> Double {
+        var threadList: thread_act_array_t?
+        var threadCount: mach_msg_type_number_t = 0
+        guard task_threads(mach_task_self_, &threadList, &threadCount) == KERN_SUCCESS,
+              let list = threadList else {
+            return 0.0
+        }
+        defer {
+            let size = vm_size_t(Int(threadCount) * MemoryLayout<thread_t>.stride)
+            vm_deallocate(mach_task_self_, vm_address_t(bitPattern: list), size)
+        }
+        var totalCpu: Double = 0.0
+        for i in 0..<Int(threadCount) {
+            var info = thread_basic_info()
+            var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)
+            let kr = withUnsafeMutablePointer(to: &info) { ptr in
+                ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+                    thread_info(list[i], thread_flavor_t(THREAD_BASIC_INFO), intPtr, &count)
+                }
+            }
+            if kr == KERN_SUCCESS && (info.flags & TH_FLAGS_IDLE) == 0 {
+                totalCpu += Double(info.cpu_usage) / Double(TH_USAGE_SCALE) * 100.0
+            }
+        }
+        return min(100.0, max(0.0, (totalCpu * 10.0).rounded() / 10.0))
     }
 
     private func updateBattery() {

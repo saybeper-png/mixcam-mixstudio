@@ -643,6 +643,8 @@ private fun MixCamScreen(
     var showAiFraming by remember { mutableStateOf(false) }
     val aiController = remember { AutoFramingController() }
     var aiFrameState by remember { mutableStateOf(AutoFrameState(0.5f, 0.5f, 1.0f, 0f, "ШИРОКИЙ")) }
+    var deviceTempC by remember { mutableStateOf(35.0) }
+    var appCpuPct by remember { mutableStateOf(0) }
     var selectedZoom by remember { mutableStateOf(1f) }
     var intercomToast by remember { mutableStateOf<String?>(null) }
     var miniTransition by remember { mutableStateOf("CUT") }
@@ -651,6 +653,27 @@ private fun MixCamScreen(
 
     LaunchedEffect(appMode) {
         showMiniConsole = appMode != "camera"
+    }
+
+    LaunchedEffect(Unit) {
+        var prevCpuMs = android.os.Process.getElapsedCpuTime()
+        var prevWallMs = android.os.SystemClock.elapsedRealtime()
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        while (true) {
+            delay(2000L)
+            val nowCpuMs = android.os.Process.getElapsedCpuTime()
+            val nowWallMs = android.os.SystemClock.elapsedRealtime()
+            val wallDelta = (nowWallMs - prevWallMs).coerceAtLeast(1L)
+            val cpuDelta = (nowCpuMs - prevCpuMs).coerceAtLeast(0L)
+            appCpuPct = ((cpuDelta.toDouble() / (wallDelta.toDouble() * cores)) * 100.0).toInt().coerceIn(0, 100)
+            prevCpuMs = nowCpuMs
+            prevWallMs = nowWallMs
+            runCatching {
+                val batIntent = context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                val tempTenths = batIntent?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 350) ?: 350
+                deviceTempC = tempTenths / 10.0
+            }
+        }
     }
 
     LaunchedEffect(showAiFraming) {
@@ -989,6 +1012,28 @@ private fun MixCamScreen(
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${deviceTempC.toInt()}°C",
+                            color = when {
+                                deviceTempC >= 44.0 -> Color.Red
+                                deviceTempC >= 40.0 -> Color.Yellow
+                                else -> Color.White.copy(alpha = 0.9f)
+                            },
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "CPU $appCpuPct%",
+                            color = when {
+                                appCpuPct >= 85 -> Color.Red
+                                appCpuPct >= 65 -> Color.Yellow
+                                else -> Color.White.copy(alpha = 0.85f)
+                            },
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
                         // Live Microphone VU-bar with Peak Hold marker
                         Box(

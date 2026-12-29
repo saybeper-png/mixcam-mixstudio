@@ -9,3 +9,4 @@
 - **Локальная сеть и Docker Desktop (Windows):** из-за bridge NAT контейнер `mixcam-control-plane` может пропускать mDNS (`zeroconf`). Дефолтные настройки LAN-подключения в клиентах: `192.168.0.205:8080`, `useTls = false`.
 - **iOS sideloading:** у пользователя бесплатный Apple ID. Использовать rolling-релиз `latest-ios` (`MixCam-unsigned.ipa`) через Sideloadly; не рекомендовать установку SideStore через Sideloadly (ломает App Groups/Keychain).
 - **Мусор в git:** не коммитить `replay_pid*.log` и `.kotlin/sessions/*.salive`.
+- **Не пушить в GitHub без подтверждения:** после внесения правок **всегда спрашивать пользователя**, отправлять ли изменения на GitHub для запуска CI-сборки, и выполнять `git push` только после явного «да».
