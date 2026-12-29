@@ -100,6 +100,7 @@ private struct ProHudButton: View {
     var activeColor: Color? = nil
     var foreground: Color = .white
     var compact: Bool = false
+    var minHeight: CGFloat = 42
     let action: () -> Void
 
     var body: some View {
@@ -136,7 +137,7 @@ private struct ProHudButton: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .frame(maxWidth: .infinity, minHeight: minHeight)
                     .padding(.horizontal, 4)
                     .background {
                         if let activeColor {
@@ -573,7 +574,7 @@ struct ContentView: View {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .stroke(.white.opacity(0.16), lineWidth: 1)
                     )
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, verticalSizeClass == .compact ? 78 : 10)
                     .padding(.top, 6)
 
                     if showChatOverlay && !ws.chatOverlayMessages.isEmpty {
@@ -882,7 +883,7 @@ struct ContentView: View {
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                                     .stroke(.white.opacity(0.18), lineWidth: 1)
                             )
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, verticalSizeClass == .compact ? 78 : 10)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
 
@@ -1072,222 +1073,123 @@ struct ContentView: View {
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .stroke(.white.opacity(0.18), lineWidth: 1)
                             )
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, verticalSizeClass == .compact ? 78 : 10)
                             .padding(.bottom, 2)
                         }
 
                         // Adaptive Glass Toolbar:
-                        // - Landscape: split into LEFT (4) + open center + RIGHT (4) under thumbs
-                        // - Portrait: 2x4 grid flush to bottom
-                        let isLandscapeBar = (verticalSizeClass == .compact)
-                        let liveBtn = ProHudButton(
-                            icon: "dot.radiowaves.left.and.right",
-                            title: camera.isStreaming ? "СТОП*" : "LIVE",
-                            activeColor: camera.isStreaming ? .red.opacity(0.9) : nil
-                        ) {
-                            guard Date() >= suppressTapUntil else { return }
-                            Haptics.heavy()
-                            if camera.isStreaming {
-                                hudToastText = "Удерживайте СТОП* для остановки эфира"
-                                Task { @MainActor in
-                                    try? await Task.sleep(for: .seconds(2))
-                                    hudToastText = nil
-                                }
-                            } else {
-                                let profile: VideoCodecProfile = useHevc ? .hevc1080p60 : .h2641080p60
-                                camera.startStreaming(
-                                    host: ws.serverHost,
-                                    port: srtPort,
-                                    slot: ws.slot,
-                                    passphrase: srtPassphrase,
-                                    profile: profile
-                                )
-                            }
-                        }
-                        .simultaneousGesture(
-                            LongPressGesture(minimumDuration: 0.6).onEnded { _ in
-                                if camera.isStreaming {
-                                    suppressTapUntil = Date().addingTimeInterval(0.7)
-                                    Haptics.heavy()
-                                    camera.stopStreaming()
-                                    hudToastText = nil
-                                }
-                            }
-                        )
-                        let recBtn = ProHudButton(
-                            icon: camera.isRecording ? "stop.circle.fill" : "record.circle",
-                            title: camera.isRecording ? "СТОП*" : "REC",
-                            activeColor: camera.isRecording ? .red.opacity(0.9) : nil
-                        ) {
-                            guard Date() >= suppressTapUntil else { return }
-                            Haptics.heavy()
-                            if camera.isRecording {
-                                hudToastText = "Удерживайте СТОП* для остановки записи"
-                                Task { @MainActor in
-                                    try? await Task.sleep(for: .seconds(2))
-                                    hudToastText = nil
-                                }
-                            } else {
-                                camera.startRecording(matchId: camera.currentMatchId)
-                            }
-                        }
-                        .simultaneousGesture(
-                            LongPressGesture(minimumDuration: 0.6).onEnded { _ in
-                                if camera.isRecording {
-                                    suppressTapUntil = Date().addingTimeInterval(0.7)
-                                    Haptics.heavy()
-                                    camera.stopRecording()
-                                    hudToastText = nil
-                                }
-                            }
-                        )
-                        let aeBtn = ProHudButton(
-                            icon: camera.isAeAfLocked ? "lock.fill" : "lock.open",
-                            title: "AE/AF",
-                            activeColor: camera.isAeAfLocked ? .yellow.opacity(0.88) : nil,
-                            foreground: camera.isAeAfLocked ? .black : .white
-                        ) {
-                            camera.toggleExposureFocusLock()
-                        }
-                        let oledBtn = ProHudButton(icon: "moon.fill", title: "OLED") {
-                            camera.setOledLockMode(true)
-                        }
-                        let consoleBtn = ProHudButton(
-                            icon: "slider.horizontal.3",
-                            title: "Пульт",
-                            activeColor: showMiniConsole || appMode == "console" ? .green.opacity(0.82) : nil
-                        ) {
-                            Haptics.tap()
-                            if appMode == "console" {
-                                appMode = "hybrid"
-                                camera.resumeSession()
-                                showMiniConsole = true
-                            } else {
-                                withAnimation(.spring(duration: 0.25)) { showMiniConsole.toggle() }
-                            }
-                        }
-                        let gridBtn = ProHudButton(
-                            icon: "grid",
-                            title: "Сетка",
-                            activeColor: showGridGuides ? .green.opacity(0.75) : nil
-                        ) {
-                            showGridGuides.toggle()
-                        }
-                        let settingsBtn = ProHudButton(icon: "gearshape.fill", title: "Настр.") {
-                            showConnectSheet = true
-                        }
-                        let wsBtn = ProHudButton(
-                            icon: ws.isConnected ? "wifi" : "wifi.slash",
-                            title: ws.isConnected ? "WS OK" : "WS",
-                            activeColor: ws.isConnected ? .green.opacity(0.75) : .yellow.opacity(0.82),
-                            foreground: ws.isConnected ? .white : .black
-                        ) {
-                            if ws.isConnected { ws.disconnect() }
-                            else if ws.token.isEmpty { showConnectSheet = true }
-                            else { ws.connect() }
-                        }
-
-                        if isLandscapeBar {
-                            // Ergonomic two-handed thumb-zone layout (zero notch overlap):
-                            // - Left top (above notch): LIVE, OLED (safe rare zone)
-                            // - Left bottom (below notch): AE/AF, AI (framing zone)
-                            // - Right top: Grid, Settings, WS (setup zone)
-                            // - Right bottom (dominant thumb): Console, REC/STOP*, tall GOAL+12s hero button
-                            let aiEdgeBtn = ProHudButton(
-                                icon: "viewfinder",
-                                title: "AI",
-                                activeColor: showAiFraming ? .green.opacity(0.9) : nil,
-                                foreground: showAiFraming ? .black : .white
-                            ) {
-                                Haptics.tap()
-                                let next = !showAiFraming
-                                withAnimation(.easeOut(duration: 0.2)) { showAiFraming = next }
-                                if next {
-                                    aiController.reset()
-                                    camera.setAiTrackingEnabled(true) { res in
-                                        if res.detectedCount > 0 {
-                                            let st = aiController.update(targetX: res.centerX, targetY: res.centerY, dt: 0.066)
-                                            Task { @MainActor in aiFrameState = st }
-                                        }
-                                    }
-                                } else {
-                                    camera.setAiTrackingEnabled(false) { _ in }
-                                }
-                            }
-
-                            let goalHeroBtn = Button {
-                                Haptics.heavy()
-                                let next = ws.homeScore + 1
-                                ws.homeScore = next
-                                ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
-                                ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "GOAL"])
-                                hudToastText = "ГОЛ + повтор 12с"
-                                Task { @MainActor in
-                                    try? await Task.sleep(for: .seconds(2))
-                                    hudToastText = nil
-                                }
-                            } label: {
-                                VStack(spacing: 2) {
-                                    Image(systemName: "bolt.circle.fill")
-                                        .font(.system(size: 16, weight: .bold))
-                                    Text("ГОЛ+12с")
-                                        .font(.system(size: 10, weight: .black))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.6)
-                                }
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity, minHeight: 56)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(Color.purple.opacity(0.92))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .stroke(.white.opacity(0.35), lineWidth: 1)
-                                )
-                            }
-                            .buttonStyle(.plain)
-
-                            HStack(alignment: .center, spacing: 0) {
-                                VStack(spacing: 0) {
-                                    VStack(spacing: 4) {
-                                        liveBtn
-                                        oledBtn
-                                    }
-                                    Spacer(minLength: 162) // Clear iPhone 16e left notch completely!
-                                    VStack(spacing: 4) {
-                                        aeBtn
-                                        aiEdgeBtn
-                                    }
-                                }
-                                .frame(width: 62)
-                                .padding(.leading, 4)
-
-                                Spacer(minLength: 12)
-
-                                VStack(spacing: 0) {
-                                    VStack(spacing: 3) {
-                                        gridBtn
-                                        settingsBtn
-                                        wsBtn
-                                    }
-                                    Spacer(minLength: 14)
-                                    VStack(spacing: 4) {
-                                        consoleBtn
-                                        recBtn
-                                        goalHeroBtn
-                                    }
-                                }
-                                .frame(width: 68)
-                                .padding(.trailing, 4)
-                            }
-                            .ignoresSafeArea(edges: .horizontal)
-                            .padding(.vertical, 4)
-                        } else {
+                        // - Landscape: vertical LEFT/RIGHT thumb rails are rendered as a full-height overlay
+                        //   inside the outer ZStack so they NEVER push the top telemetry bar or clip at bottom.
+                        // - Portrait: 2x4 grid flush to bottom.
+                        if verticalSizeClass != .compact {
                             let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
                             LazyVGrid(columns: columns, spacing: 6) {
-                                liveBtn; recBtn; aeBtn; oledBtn
-                                consoleBtn; gridBtn; settingsBtn; wsBtn
+                                ProHudButton(
+                                    icon: "dot.radiowaves.left.and.right",
+                                    title: camera.isStreaming ? "СТОП*" : "LIVE",
+                                    activeColor: camera.isStreaming ? .red.opacity(0.9) : nil
+                                ) {
+                                    guard Date() >= suppressTapUntil else { return }
+                                    Haptics.heavy()
+                                    if camera.isStreaming {
+                                        hudToastText = "Удерживайте СТОП* для остановки эфира"
+                                        Task { @MainActor in
+                                            try? await Task.sleep(for: .seconds(2))
+                                            hudToastText = nil
+                                        }
+                                    } else {
+                                        let profile: VideoCodecProfile = useHevc ? .hevc1080p60 : .h2641080p60
+                                        camera.startStreaming(
+                                            host: ws.serverHost,
+                                            port: srtPort,
+                                            slot: ws.slot,
+                                            passphrase: srtPassphrase,
+                                            profile: profile
+                                        )
+                                    }
+                                }
+                                .simultaneousGesture(
+                                    LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                                        if camera.isStreaming {
+                                            suppressTapUntil = Date().addingTimeInterval(0.7)
+                                            Haptics.heavy()
+                                            camera.stopStreaming()
+                                            hudToastText = nil
+                                        }
+                                    }
+                                )
+                                ProHudButton(
+                                    icon: camera.isRecording ? "stop.circle.fill" : "record.circle",
+                                    title: camera.isRecording ? "СТОП*" : "REC",
+                                    activeColor: camera.isRecording ? .red.opacity(0.9) : nil
+                                ) {
+                                    guard Date() >= suppressTapUntil else { return }
+                                    Haptics.heavy()
+                                    if camera.isRecording {
+                                        hudToastText = "Удерживайте СТОП* для остановки записи"
+                                        Task { @MainActor in
+                                            try? await Task.sleep(for: .seconds(2))
+                                            hudToastText = nil
+                                        }
+                                    } else {
+                                        camera.startRecording(matchId: camera.currentMatchId)
+                                    }
+                                }
+                                .simultaneousGesture(
+                                    LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                                        if camera.isRecording {
+                                            suppressTapUntil = Date().addingTimeInterval(0.7)
+                                            Haptics.heavy()
+                                            camera.stopRecording()
+                                            hudToastText = nil
+                                        }
+                                    }
+                                )
+                                ProHudButton(
+                                    icon: camera.isAeAfLocked ? "lock.fill" : "lock.open",
+                                    title: "AE/AF",
+                                    activeColor: camera.isAeAfLocked ? .yellow.opacity(0.88) : nil,
+                                    foreground: camera.isAeAfLocked ? .black : .white
+                                ) {
+                                    camera.toggleExposureFocusLock()
+                                }
+                                ProHudButton(icon: "moon.fill", title: "OLED") {
+                                    camera.setOledLockMode(true)
+                                }
+                                ProHudButton(
+                                    icon: "slider.horizontal.3",
+                                    title: "Пульт",
+                                    activeColor: showMiniConsole || appMode == "console" ? .green.opacity(0.82) : nil
+                                ) {
+                                    Haptics.tap()
+                                    if appMode == "console" {
+                                        appMode = "hybrid"
+                                        camera.resumeSession()
+                                        showMiniConsole = true
+                                    } else {
+                                        withAnimation(.spring(duration: 0.25)) { showMiniConsole.toggle() }
+                                    }
+                                }
+                                ProHudButton(
+                                    icon: "grid",
+                                    title: "Сетка",
+                                    activeColor: showGridGuides ? .green.opacity(0.75) : nil
+                                ) {
+                                    showGridGuides.toggle()
+                                }
+                                ProHudButton(icon: "gearshape.fill", title: "Настр.") {
+                                    showConnectSheet = true
+                                }
+                                ProHudButton(
+                                    icon: ws.isConnected ? "wifi" : "wifi.slash",
+                                    title: ws.isConnected ? "WS OK" : "WS",
+                                    activeColor: ws.isConnected ? .green.opacity(0.75) : .yellow.opacity(0.82),
+                                    foreground: ws.isConnected ? .white : .black
+                                ) {
+                                    if ws.isConnected { ws.disconnect() }
+                                    else if ws.token.isEmpty { showConnectSheet = true }
+                                    else { ws.connect() }
+                                }
                             }
                             .padding(.horizontal, 10)
                             .padding(.bottom, 6)
@@ -1295,6 +1197,207 @@ struct ContentView: View {
                     } else {
                         Spacer()
                     }
+                }
+
+                // Independent full-height landscape side rails (zero vertical overflow, clears left notch automatically)
+                if !hudHidden && verticalSizeClass == .compact {
+                    let railBtnH: CGFloat = 38
+                    HStack(alignment: .center, spacing: 0) {
+                        // Left rail: top (above notch) = LIVE + OLED, bottom (below notch) = AE/AF + AI
+                        VStack(spacing: 0) {
+                            VStack(spacing: 4) {
+                                ProHudButton(
+                                    icon: "dot.radiowaves.left.and.right",
+                                    title: camera.isStreaming ? "СТОП*" : "LIVE",
+                                    activeColor: camera.isStreaming ? .red.opacity(0.9) : nil,
+                                    minHeight: railBtnH
+                                ) {
+                                    guard Date() >= suppressTapUntil else { return }
+                                    Haptics.heavy()
+                                    if camera.isStreaming {
+                                        hudToastText = "Удерживайте СТОП* для остановки эфира"
+                                        Task { @MainActor in
+                                            try? await Task.sleep(for: .seconds(2))
+                                            hudToastText = nil
+                                        }
+                                    } else {
+                                        let profile: VideoCodecProfile = useHevc ? .hevc1080p60 : .h2641080p60
+                                        camera.startStreaming(
+                                            host: ws.serverHost,
+                                            port: srtPort,
+                                            slot: ws.slot,
+                                            passphrase: srtPassphrase,
+                                            profile: profile
+                                        )
+                                    }
+                                }
+                                .simultaneousGesture(
+                                    LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                                        if camera.isStreaming {
+                                            suppressTapUntil = Date().addingTimeInterval(0.7)
+                                            Haptics.heavy()
+                                            camera.stopStreaming()
+                                            hudToastText = nil
+                                        }
+                                    }
+                                )
+                                ProHudButton(icon: "moon.fill", title: "OLED", minHeight: railBtnH) {
+                                    camera.setOledLockMode(true)
+                                }
+                            }
+                            Spacer(minLength: 12)
+                            VStack(spacing: 4) {
+                                ProHudButton(
+                                    icon: camera.isAeAfLocked ? "lock.fill" : "lock.open",
+                                    title: "AE/AF",
+                                    activeColor: camera.isAeAfLocked ? .yellow.opacity(0.88) : nil,
+                                    foreground: camera.isAeAfLocked ? .black : .white,
+                                    minHeight: railBtnH
+                                ) {
+                                    camera.toggleExposureFocusLock()
+                                }
+                                ProHudButton(
+                                    icon: "viewfinder",
+                                    title: "AI",
+                                    activeColor: showAiFraming ? .green.opacity(0.9) : nil,
+                                    foreground: showAiFraming ? .black : .white,
+                                    minHeight: railBtnH
+                                ) {
+                                    Haptics.tap()
+                                    let next = !showAiFraming
+                                    withAnimation(.easeOut(duration: 0.2)) { showAiFraming = next }
+                                    if next {
+                                        aiController.reset()
+                                        camera.setAiTrackingEnabled(true) { res in
+                                            if res.detectedCount > 0 {
+                                                let st = aiController.update(targetX: res.centerX, targetY: res.centerY, dt: 0.066)
+                                                Task { @MainActor in aiFrameState = st }
+                                            }
+                                        }
+                                    } else {
+                                        camera.setAiTrackingEnabled(false) { _ in }
+                                    }
+                                }
+                            }
+                        }
+                        .frame(width: 62)
+                        .frame(maxHeight: .infinity)
+                        .padding(.leading, 6)
+
+                        Spacer(minLength: 12)
+
+                        // Right rail: top = Grid/Settings/WS, bottom (right thumb) = Console/REC/GOAL+12s
+                        VStack(spacing: 0) {
+                            VStack(spacing: 3) {
+                                ProHudButton(
+                                    icon: "grid",
+                                    title: "Сетка",
+                                    activeColor: showGridGuides ? .green.opacity(0.75) : nil,
+                                    minHeight: railBtnH
+                                ) {
+                                    showGridGuides.toggle()
+                                }
+                                ProHudButton(icon: "gearshape.fill", title: "Настр.", minHeight: railBtnH) {
+                                    showConnectSheet = true
+                                }
+                                ProHudButton(
+                                    icon: ws.isConnected ? "wifi" : "wifi.slash",
+                                    title: ws.isConnected ? "WS OK" : "WS",
+                                    activeColor: ws.isConnected ? .green.opacity(0.75) : .yellow.opacity(0.82),
+                                    foreground: ws.isConnected ? .white : .black,
+                                    minHeight: railBtnH
+                                ) {
+                                    if ws.isConnected { ws.disconnect() }
+                                    else if ws.token.isEmpty { showConnectSheet = true }
+                                    else { ws.connect() }
+                                }
+                            }
+                            Spacer(minLength: 12)
+                            VStack(spacing: 4) {
+                                ProHudButton(
+                                    icon: "slider.horizontal.3",
+                                    title: "Пульт",
+                                    activeColor: showMiniConsole || appMode == "console" ? .green.opacity(0.82) : nil,
+                                    minHeight: railBtnH
+                                ) {
+                                    Haptics.tap()
+                                    if appMode == "console" {
+                                        appMode = "hybrid"
+                                        camera.resumeSession()
+                                        showMiniConsole = true
+                                    } else {
+                                        withAnimation(.spring(duration: 0.25)) { showMiniConsole.toggle() }
+                                    }
+                                }
+                                ProHudButton(
+                                    icon: camera.isRecording ? "stop.circle.fill" : "record.circle",
+                                    title: camera.isRecording ? "СТОП*" : "REC",
+                                    activeColor: camera.isRecording ? .red.opacity(0.9) : nil,
+                                    minHeight: railBtnH
+                                ) {
+                                    guard Date() >= suppressTapUntil else { return }
+                                    Haptics.heavy()
+                                    if camera.isRecording {
+                                        hudToastText = "Удерживайте СТОП* для остановки записи"
+                                        Task { @MainActor in
+                                            try? await Task.sleep(for: .seconds(2))
+                                            hudToastText = nil
+                                        }
+                                    } else {
+                                        camera.startRecording(matchId: camera.currentMatchId)
+                                    }
+                                }
+                                .simultaneousGesture(
+                                    LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                                        if camera.isRecording {
+                                            suppressTapUntil = Date().addingTimeInterval(0.7)
+                                            Haptics.heavy()
+                                            camera.stopRecording()
+                                            hudToastText = nil
+                                        }
+                                    }
+                                )
+                                Button {
+                                    Haptics.heavy()
+                                    let next = ws.homeScore + 1
+                                    ws.homeScore = next
+                                    ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
+                                    ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "GOAL"])
+                                    hudToastText = "ГОЛ + повтор 12с"
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .seconds(2))
+                                        hudToastText = nil
+                                    }
+                                } label: {
+                                    VStack(spacing: 2) {
+                                        Image(systemName: "bolt.circle.fill")
+                                            .font(.system(size: 15, weight: .bold))
+                                        Text("ГОЛ+12с")
+                                            .font(.system(size: 10, weight: .black))
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.6)
+                                    }
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity, minHeight: 50)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(Color.purple.opacity(0.92))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(.white.opacity(0.35), lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .frame(width: 68)
+                        .frame(maxHeight: .infinity)
+                        .padding(.trailing, 6)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.vertical, 6)
+                    .ignoresSafeArea(edges: .horizontal)
                 }
             }
         }
