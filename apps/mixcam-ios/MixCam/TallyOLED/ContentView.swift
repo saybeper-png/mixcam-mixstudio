@@ -99,34 +99,59 @@ private struct ProHudButton: View {
     let title: String
     var activeColor: Color? = nil
     var foreground: Color = .white
+    var compact: Bool = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 2) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 10, weight: .bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            .foregroundStyle(foreground)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.horizontal, 4)
-            .background {
-                if let activeColor {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(activeColor)
+            Group {
+                if compact {
+                    HStack(spacing: 3) {
+                        Image(systemName: icon)
+                            .font(.system(size: 10, weight: .bold))
+                        Text(title)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.55)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 28)
+                    .padding(.horizontal, 4)
+                    .background {
+                        if let activeColor {
+                            Capsule().fill(activeColor)
+                        } else {
+                            Capsule().fill(.ultraThinMaterial)
+                        }
+                    }
+                    .overlay(
+                        Capsule()
+                            .stroke(.white.opacity(activeColor == nil ? 0.18 : 0.35), lineWidth: 1)
+                    )
                 } else {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(.ultraThinMaterial)
+                    VStack(spacing: 2) {
+                        Image(systemName: icon)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(title)
+                            .font(.system(size: 10, weight: .bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .padding(.horizontal, 4)
+                    .background {
+                        if let activeColor {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(activeColor)
+                        } else {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.ultraThinMaterial)
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(.white.opacity(activeColor == nil ? 0.18 : 0.35), lineWidth: 1)
+                    )
                 }
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .stroke(.white.opacity(activeColor == nil ? 0.18 : 0.35), lineWidth: 1)
-            )
+            .foregroundStyle(foreground)
         }
         .buttonStyle(.plain)
     }
@@ -781,34 +806,35 @@ struct ContentView: View {
                                     .frame(maxWidth: 52)
                                 }
 
-                                // Row 2: Live Score (Home +1/-1, Away +1/-1) + 1-tap Goal+Replay combo
-                                HStack(spacing: 6) {
-                                    ProHudButton(icon: "minus.circle", title: "ДОМ", activeColor: .black.opacity(0.65)) {
+                                // Row 2: Live Score (Home +1/-1, Away +1/-1) + 1-tap Goal+Replay combo (compact half-height in landscape!)
+                                let useCompactRows = (verticalSizeClass == .compact)
+                                HStack(spacing: 5) {
+                                    ProHudButton(icon: "minus.circle", title: "ДОМ", activeColor: .black.opacity(0.65), compact: useCompactRows) {
                                         Haptics.tap()
                                         let next = max(0, ws.homeScore - 1)
                                         ws.homeScore = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
                                     }
-                                    ProHudButton(icon: "soccerball", title: "ДОМ +1 (\(ws.homeScore))", activeColor: .green.opacity(0.82)) {
+                                    ProHudButton(icon: "soccerball", title: "ДОМ +1 (\(ws.homeScore))", activeColor: .green.opacity(0.82), compact: useCompactRows) {
                                         Haptics.heavy()
                                         let next = ws.homeScore + 1
                                         ws.homeScore = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
                                     }
-                                    ProHudButton(icon: "bolt.circle.fill", title: "ГОЛ+12с", activeColor: .purple.opacity(0.88)) {
+                                    ProHudButton(icon: "bolt.circle.fill", title: "ГОЛ+12с", activeColor: .purple.opacity(0.88), compact: useCompactRows) {
                                         Haptics.heavy()
                                         let next = ws.homeScore + 1
                                         ws.homeScore = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
                                         ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "GOAL"])
                                     }
-                                    ProHudButton(icon: "soccerball.inverse", title: "ГОСТЬ +1 (\(ws.awayScore))", activeColor: .green.opacity(0.68)) {
+                                    ProHudButton(icon: "soccerball.inverse", title: "ГОСТЬ +1 (\(ws.awayScore))", activeColor: .green.opacity(0.68), compact: useCompactRows) {
                                         Haptics.heavy()
                                         let next = ws.awayScore + 1
                                         ws.awayScore = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["away_score": next])
                                     }
-                                    ProHudButton(icon: "minus.circle", title: "ГОСТЬ", activeColor: .black.opacity(0.65)) {
+                                    ProHudButton(icon: "minus.circle", title: "ГОСТЬ", activeColor: .black.opacity(0.65), compact: useCompactRows) {
                                         Haptics.tap()
                                         let next = max(0, ws.awayScore - 1)
                                         ws.awayScore = next
@@ -816,34 +842,35 @@ struct ContentView: View {
                                     }
                                 }
 
-                                // Row 3: Clock, Fouls, Replay 5/12/20s
-                                HStack(spacing: 6) {
+                                // Row 3: Clock, Fouls, Replay 5/12/20s (compact half-height in landscape!)
+                                HStack(spacing: 5) {
                                     ProHudButton(
                                         icon: ws.clockRunning ? "pause.fill" : "play.fill",
                                         title: ws.clockRunning ? "ПАУЗА" : "ТАЙМЕР",
                                         activeColor: ws.clockRunning ? .yellow.opacity(0.88) : .blue.opacity(0.75),
-                                        foreground: ws.clockRunning ? .black : .white
+                                        foreground: ws.clockRunning ? .black : .white,
+                                        compact: useCompactRows
                                     ) {
                                         Haptics.tap()
                                         let next = !ws.clockRunning
                                         ws.clockRunning = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["clock_running": next])
                                     }
-                                    ProHudButton(icon: "exclamationmark.triangle.fill", title: "ФОЛ (\(ws.homeFouls))", activeColor: .orange.opacity(0.85)) {
+                                    ProHudButton(icon: "exclamationmark.triangle.fill", title: "ФОЛ (\(ws.homeFouls))", activeColor: .orange.opacity(0.85), compact: useCompactRows) {
                                         Haptics.tap()
                                         let next = ws.homeFouls + 1
                                         ws.homeFouls = next
                                         ws.sendQuickCommand(type: "score.update", payload: ["home_fouls": next])
                                     }
-                                    ProHudButton(icon: "arrow.counterclockwise", title: "5с", activeColor: .purple.opacity(0.8)) {
+                                    ProHudButton(icon: "arrow.counterclockwise", title: "5с", activeColor: .purple.opacity(0.8), compact: useCompactRows) {
                                         Haptics.heavy()
                                         ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 5, "aspect": "16:9", "tag": "HIGHLIGHT"])
                                     }
-                                    ProHudButton(icon: "arrow.counterclockwise.circle.fill", title: "12с", activeColor: .purple.opacity(0.88)) {
+                                    ProHudButton(icon: "arrow.counterclockwise.circle.fill", title: "12с", activeColor: .purple.opacity(0.88), compact: useCompactRows) {
                                         Haptics.heavy()
                                         ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "HIGHLIGHT"])
                                     }
-                                    ProHudButton(icon: "clock.arrow.circlepath", title: "20с", activeColor: .purple.opacity(0.75)) {
+                                    ProHudButton(icon: "clock.arrow.circlepath", title: "20с", activeColor: .purple.opacity(0.75), compact: useCompactRows) {
                                         Haptics.heavy()
                                         ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 20, "aspect": "16:9", "tag": "HIGHLIGHT"])
                                     }
@@ -1161,25 +1188,101 @@ struct ContentView: View {
                         }
 
                         if isLandscapeBar {
-                            HStack(alignment: .bottom, spacing: 0) {
-                                VStack(spacing: 6) {
-                                    liveBtn
-                                    recBtn
-                                    aeBtn
-                                    oledBtn
+                            // Ergonomic two-handed thumb-zone layout (zero notch overlap):
+                            // - Left top (above notch): LIVE, OLED (safe rare zone)
+                            // - Left bottom (below notch): AE/AF, AI (framing zone)
+                            // - Right top: Grid, Settings, WS (setup zone)
+                            // - Right bottom (dominant thumb): Console, REC/STOP*, tall GOAL+12s hero button
+                            let aiEdgeBtn = ProHudButton(
+                                icon: "viewfinder",
+                                title: "AI",
+                                activeColor: showAiFraming ? .green.opacity(0.9) : nil,
+                                foreground: showAiFraming ? .black : .white
+                            ) {
+                                Haptics.tap()
+                                let next = !showAiFraming
+                                withAnimation(.easeOut(duration: 0.2)) { showAiFraming = next }
+                                if next {
+                                    aiController.reset()
+                                    camera.setAiTrackingEnabled(true) { res in
+                                        if res.detectedCount > 0 {
+                                            let st = aiController.update(targetX: res.centerX, targetY: res.centerY, dt: 0.066)
+                                            Task { @MainActor in aiFrameState = st }
+                                        }
+                                    }
+                                } else {
+                                    camera.setAiTrackingEnabled(false) { _ in }
                                 }
-                                .frame(width: 68)
-                                Spacer(minLength: 16)
-                                VStack(spacing: 6) {
-                                    consoleBtn
-                                    gridBtn
-                                    settingsBtn
-                                    wsBtn
-                                }
-                                .frame(width: 68)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.bottom, 6)
+
+                            let goalHeroBtn = Button {
+                                Haptics.heavy()
+                                let next = ws.homeScore + 1
+                                ws.homeScore = next
+                                ws.sendQuickCommand(type: "score.update", payload: ["home_score": next])
+                                ws.sendQuickCommand(type: "replay.trigger", payload: ["slot": ws.slot, "window_sec": 12, "aspect": "16:9", "tag": "GOAL"])
+                                hudToastText = "ГОЛ + повтор 12с"
+                                Task { @MainActor in
+                                    try? await Task.sleep(for: .seconds(2))
+                                    hudToastText = nil
+                                }
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Image(systemName: "bolt.circle.fill")
+                                        .font(.system(size: 16, weight: .bold))
+                                    Text("ГОЛ+12с")
+                                        .font(.system(size: 10, weight: .black))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.6)
+                                }
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, minHeight: 56)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(Color.purple.opacity(0.92))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .stroke(.white.opacity(0.35), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            HStack(alignment: .center, spacing: 0) {
+                                VStack(spacing: 0) {
+                                    VStack(spacing: 4) {
+                                        liveBtn
+                                        oledBtn
+                                    }
+                                    Spacer(minLength: 162) // Clear iPhone 16e left notch completely!
+                                    VStack(spacing: 4) {
+                                        aeBtn
+                                        aiEdgeBtn
+                                    }
+                                }
+                                .frame(width: 62)
+                                .padding(.leading, 4)
+
+                                Spacer(minLength: 12)
+
+                                VStack(spacing: 0) {
+                                    VStack(spacing: 3) {
+                                        gridBtn
+                                        settingsBtn
+                                        wsBtn
+                                    }
+                                    Spacer(minLength: 14)
+                                    VStack(spacing: 4) {
+                                        consoleBtn
+                                        recBtn
+                                        goalHeroBtn
+                                    }
+                                }
+                                .frame(width: 68)
+                                .padding(.trailing, 4)
+                            }
+                            .ignoresSafeArea(edges: .horizontal)
+                            .padding(.vertical, 4)
                         } else {
                             let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
                             LazyVGrid(columns: columns, spacing: 6) {
@@ -1313,14 +1416,38 @@ struct ContentView: View {
                                 }
                             }
                         ))
-                        Picker("Профиль PGM-микшера", selection: $mixerFps) {
-                            Text("1080p60 (плавно)").tag(60)
-                            Text("1080p30 (меньше нагрев)").tag(30)
+                        HStack(spacing: 10) {
+                            ForEach([60, 30], id: \.self) { fps in
+                                let active = (mixerFps == fps)
+                                Button {
+                                    Haptics.tap()
+                                    mixerFps = fps
+                                    localHub.mixer.setTargetFps(fps)
+                                    camera.targetFPS = Int32(fps)
+                                    camera.requestAndStart(fps: Int32(fps))
+                                } label: {
+                                    VStack(spacing: 3) {
+                                        Text("1080p\(fps)")
+                                            .font(.system(size: 16, weight: .black))
+                                        Text(fps == 60 ? "Плавно · спорт" : "Меньше нагрев · 2+ ч")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .opacity(0.85)
+                                    }
+                                    .foregroundStyle(active ? .black : .white)
+                                    .frame(maxWidth: .infinity, minHeight: 58)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(active ? (fps == 60 ? Color.green : Color.yellow) : Color.white.opacity(0.08))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(active ? Color.clear : Color.white.opacity(0.18), lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        .pickerStyle(.segmented)
-                        .onChange(of: mixerFps) { _, fps in
-                            localHub.mixer.setTargetFps(fps)
-                        }
+                        .padding(.vertical, 4)
                         Text(localHub.isRunning ? "Подключайте другие камеры на: \(localHub.localIp):\(localHub.port) · Камер онлайн: \(localHub.connectedPeers)" : "Включите, чтобы этот iPhone стал главным пультом/хабом без ПК и Docker.")
                             .font(.caption2)
                             .foregroundStyle(localHub.isRunning ? .cyan : .secondary)
@@ -1328,14 +1455,14 @@ struct ContentView: View {
                     Section("Control Plane (MixCam Control v0.1)") {
                         TextField("IP ПК / пульта", text: $ws.serverHost)
                             .keyboardType(.URL)
-                        TextField("Порт (8080 WS / 8443 WSS)", value: $ws.port, format: .number)
+                        TextField("Порт (8080 WS / 8443 WSS)", value: $ws.port, format: .number.grouping(.never))
                             .keyboardType(.numberPad)
                         Stepper("Слот камеры: \(ws.slot)", value: $ws.slot, in: 1...9)
                         Toggle("Использовать TLS (wss://)", isOn: $ws.useTls)
                         SecureField("Токен / JWT из QR-инвайта", text: $ws.token)
                     }
                     Section("SRT Поток (MediaMTX)") {
-                        TextField("SRT Порт (8890)", value: $srtPort, format: .number)
+                        TextField("SRT Порт (8890)", value: $srtPort, format: .number.grouping(.never))
                             .keyboardType(.numberPad)
                         SecureField("SRT Пароль (publish pass)", text: $srtPassphrase)
                         Toggle("Использовать HEVC (H.265)", isOn: $useHevc)
